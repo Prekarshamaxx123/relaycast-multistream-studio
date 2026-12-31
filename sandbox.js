@@ -242,7 +242,7 @@
         st = document.createElement('style');
         st.id = STYLE_ID;
         st.textContent =
-          'html.rc-chroma-on, html.rc-chroma-on body, [' + ATTR + '="1"] {' +
+          '[' + ATTR + '="1"] {' +
           ' background: transparent !important;' +
           ' background-color: transparent !important;' +
           ' background-image: none !important;' +
@@ -252,35 +252,58 @@
       }
       function clearTagged(){
         document.querySelectorAll('[' + ATTR + ']').forEach(function(el){
+          var prevBg = el.getAttribute('data-rc-prev-bg');
+          var prevBgC = el.getAttribute('data-rc-prev-bgc');
+          var prevBgI = el.getAttribute('data-rc-prev-bgi');
+          if (prevBg) el.style.setProperty('background', prevBg, el.getAttribute('data-rc-prev-bg-p') || '');
+          else el.style.removeProperty('background');
+          if (prevBgC) el.style.setProperty('background-color', prevBgC, el.getAttribute('data-rc-prev-bgc-p') || '');
+          else el.style.removeProperty('background-color');
+          if (prevBgI) el.style.setProperty('background-image', prevBgI, el.getAttribute('data-rc-prev-bgi-p') || '');
+          else el.style.removeProperty('background-image');
           el.removeAttribute(ATTR);
+          el.removeAttribute('data-rc-prev-bg'); el.removeAttribute('data-rc-prev-bg-p');
+          el.removeAttribute('data-rc-prev-bgc'); el.removeAttribute('data-rc-prev-bgc-p');
+          el.removeAttribute('data-rc-prev-bgi'); el.removeAttribute('data-rc-prev-bgi-p');
         });
+      }
+      function checkEl(el, keyRgb, threshold){
+        if (!el || el.nodeType !== 1) return;
+        var tag = el.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG' || tag === 'PATH') return;
+        var cs = getComputedStyle(el);
+        var bg = parseCssRgb(cs.backgroundColor);
+        if (bg && rgbDist(bg, keyRgb) <= threshold) {
+          el.setAttribute('data-rc-prev-bg', el.style.getPropertyValue('background'));
+          el.setAttribute('data-rc-prev-bg-p', el.style.getPropertyPriority('background'));
+          el.setAttribute('data-rc-prev-bgc', el.style.getPropertyValue('background-color'));
+          el.setAttribute('data-rc-prev-bgc-p', el.style.getPropertyPriority('background-color'));
+          el.setAttribute('data-rc-prev-bgi', el.style.getPropertyValue('background-image'));
+          el.setAttribute('data-rc-prev-bgi-p', el.style.getPropertyPriority('background-image'));
+          el.setAttribute(ATTR, '1');
+          el.style.setProperty('background', 'transparent', 'important');
+          el.style.setProperty('background-color', 'transparent', 'important');
+          el.style.setProperty('background-image', 'none', 'important');
+        }
       }
       function scanAndClearBg(keyRgb, threshold){
         clearTagged();
-        if (!document.body) return;
-        // Scan container elements whose computed solid background matches the picked chroma color
-        var els = document.body.querySelectorAll('*');
-        for (var i = 0; i < els.length; i++) {
-          var el = els[i];
-          var tag = el.tagName;
-          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG' || tag === 'PATH') continue;
-          var cs = getComputedStyle(el);
-          var bg = parseCssRgb(cs.backgroundColor);
-          if (bg && rgbDist(bg, keyRgb) <= threshold) {
-            el.setAttribute(ATTR, '1');
-          }
+        if (!document.documentElement) return;
+        // Only remove backgrounds whose computed color actually matches the selected Key Color
+        checkEl(document.documentElement, keyRgb, threshold);
+        if (document.body) {
+          checkEl(document.body, keyRgb, threshold);
+          var els = document.body.querySelectorAll('*');
+          for (var i = 0; i < els.length; i++) checkEl(els[i], keyRgb, threshold);
         }
       }
       function applyChroma(cfg){
         var on = !!(cfg && cfg.enabled);
-        var root = document.documentElement;
         if (!on) {
-          if (root) root.classList.remove('rc-chroma-on');
           clearTagged();
           return;
         }
         ensureStyle();
-        if (root) root.classList.add('rc-chroma-on');
         var keyRgb = parseHex(cfg.color);
         var sim = Number(cfg.similarity != null ? cfg.similarity : 85);
         scanAndClearBg(keyRgb, Math.max(10, sim));
