@@ -141,17 +141,28 @@ echo ""
 echo "=== DONE! RelayCast is now running 24/7 in the background ==="
 echo "You can safely close SSH — it will keep running & auto-start on reboot."
 if [ -n "$CF_TOKEN" ]; then
-  echo "Mode: PERMANENT Cloudflare Named Tunnel (use your configured domain URL)."
+  echo "Mode: PERMANENT Cloudflare Named Tunnel."
+  echo "VPS HTTPS URL: use the Public Hostname domain you configured in Cloudflare Zero Trust (pointing to http://127.0.0.1:8090)."
 else
   sleep 4
   URL="$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$SCRIPT_DIR/.tunnel.log" | tail -n 1 || true)"
   echo "Mode: Quick Tunnel (stays active until tunnel restarts)."
   echo "Current URL: ${URL:-check $SCRIPT_DIR/.tunnel.log in a few seconds}"
 fi
+sleep 2
+PAIRING_JSON="$SCRIPT_DIR/.data/pairing.json"
+if [ -f "$PAIRING_JSON" ]; then
+  PCODE="$(grep -oE 'RC-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}' "$PAIRING_JSON" | head -n 1 || true)"
+  [ -n "$PCODE" ] && echo "Pairing Code : $PCODE"
+else
+  echo "Pairing Code : run  sudo journalctl -u relaycast -n 30 --no-pager"
+fi
 echo ""
 echo "Useful commands:"
+echo "  Check Pairing  : cat $SCRIPT_DIR/.data/pairing.json"
 echo "  Update anytime : sudo relaycast-update"
-echo "  View API status: sudo systemctl status relaycast"
+echo "  View API status: sudo systemctl status relaycast relaycast-tunnel --no-pager"
+echo "  View API logs  : sudo journalctl -u relaycast -n 30 --no-pager"
 echo "  View Tunnel URL: grep -oE 'https://[a-zA-Z0-9-]+\\.trycloudflare\\.com' $SCRIPT_DIR/.tunnel.log | tail -n 1"
 echo "  Stop anytime   : sudo systemctl stop relaycast relaycast-mediamtx relaycast-tunnel"
 echo "  Start anytime  : sudo systemctl start relaycast relaycast-mediamtx relaycast-tunnel"
