@@ -2390,7 +2390,10 @@ function renderSource(s, isExportFrame) {
     if (media.screenStream && media.screenVideo.readyState >= 2) {
       ctx.save();
       applyShapeClip(ctx, s.x, s.y, s.w, s.h, shape);
-      if (p.fit === 'contain') {
+      if (p.chromaEnabled) {
+        const keyed = getChromaKeyedCanvas(media.screenVideo, p.chromaColor || '#00ff00', p.chromaSimilarity ?? 85, p.chromaSmoothness ?? 24);
+        ctx.drawImage(keyed, s.x, s.y, s.w, s.h);
+      } else if (p.fit === 'contain') {
         const vr = media.screenVideo.videoWidth / media.screenVideo.videoHeight, tr = s.w / s.h;
         let dw = s.w, dh = s.h, dx = s.x, dy = s.y;
         if (vr > tr) { dh = s.w / vr; dy = s.y + (s.h - dh) / 2; }
@@ -2455,7 +2458,7 @@ function renderSource(s, isExportFrame) {
       ctx.fillStyle = '#cbd5e1';
       ctx.font = '600 17px Inter, system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(p.videoId ? `Loading ${s.name}...` : 'No video selected', cx, cy + 5);
+      ctx.fillText(p.videoId ? `Loading ${s.name}...` : 'Upload or select video in Edit panel', cx, cy + 5);
       ctx.textAlign = 'left';
     }
   } else if (s.type === 'title') {
@@ -2843,6 +2846,14 @@ function renderStage() {
     }
     if (pinnedMessage && pinnedMessage.text) drawPinnedCard(pCtx, pinnedMessage);
     if (activeAlertCard && Date.now() < activeAlertCard.until) drawAlertPopupCard(pCtx, activeAlertCard);
+    if (window.RelayCastOverlays) {
+      const ac = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#6366f1';
+      window.RelayCastOverlays.renderOverlays(pCtx, BASE_W, BASE_H, appState, ac);
+    }
+    if (window.RelayCastPro) {
+      window.RelayCastPro.drawReplayIfActive(pCtx, BASE_W, BASE_H);
+      window.RelayCastPro.drawStingerIfActive(pCtx, BASE_W, BASE_H);
+    }
     renderLiveFx(pCtx);
     pCtx.restore();
   }
@@ -3476,19 +3487,20 @@ $('addSourceBtn').addEventListener('click', () => {
   openCategory('inspector');
 });
 
-$('quickImageInput').addEventListener('change', (e) => {
+$('quickImageInput').addEventListener('change', async (e) => {
   const file = e.target.files[0]; e.target.value = '';
   if (!file) return;
-  if (file.size > 1_500_000) return showToast('Image must be smaller than 1.5 MB.', 'warn');
-  const reader = new FileReader();
-  reader.onload = () => {
-    const s = createSourceByType('image', { name: file.name.slice(0, 28), props: { src: String(reader.result) } });
+  try {
+    const entry = await saveVideoBlob(file, file.name);
+    const url = URL.createObjectURL(file);
+    const s = createSourceByType('image', { name: entry.name.slice(0, 28), props: { src: url, mediaId: entry.id } });
     activeScene().sources.push(s);
     selectedSourceId = s.id;
-    saveState(); renderSources(); renderInspector();
-    showToast('Image added to scene!', 'ok');
-  };
-  reader.readAsDataURL(file);
+    saveState(); renderSources(); renderInspector(); renderVideoLibrary();
+    showToast(`Added "${entry.name}" to scene (saved in IndexedDB)!`, 'ok');
+  } catch (err) {
+    showToast(`Image upload failed: ${err.message}`, 'err');
+  }
 });
 
 $('quickVideoInput').addEventListener('change', (e) => {
@@ -4146,6 +4158,44 @@ function renderInspector() {
     dyn.appendChild(avBtn);
     addChromaBlock('Green Screen (Remove BG)');
   } else if (s.type === 'video') {
+    addSection('Video File (Upload or Library)');
+    const upVidBtn = document.createElement('label');
+    upVidBtn.className = 'btn btn-xs btn-primary file-btn full';
+    upVidBtn.style.marginBottom = '6px';
+    upVidBtn.innerHTML = 'Upload Video (.mp4 / .webm)<input type="file" accept="video/*" hidden />';
+    upVidBtn.querySelector('input').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0]; e.target.value = '';
+      if (!f) return;
+      try {
+        const entry = await saveVideoBlob(f, f.name, 'video');
+        p.videoId = entry.id;
+        s.name = entry.name.slice(0, 28);
+        videoLoadingSet.delete(entry.id);
+        const old = videoPlayerCache.get(entry.id);
+        if (old) { try { old.pause(); } catch (_) {} old.remove(); videoPlayerCache.delete(entry.id); }
+        getVideoPlayer(s);
+        saveState(); renderSources(); renderInspector(); renderVideoLibrary();
+        showToast(`Loaded video "${entry.name}"!`, 'ok');
+      } catch (err) {
+        showToast(`Video upload failed: ${err.message}`, 'err');
+      }
+    });
+    dyn.appendChild(upVidBtn);
+    const libVidSel = addSelect('Choose from Library', p.videoId || '', [['', '— Select saved video —']], (v) => {
+      p.videoId = v;
+      if (v) {
+        videoLoadingSet.delete(v);
+        getVideoPlayer(s);
+      }
+      saveState();
+    });
+    listVideoEntries().then((items) => {
+      const vids = items.filter((it) => (it.kind || 'video') === 'video' || (it.type || '').startsWith('video/'));
+      libVidSel.innerHTML = ['<option value="">— Select saved video —</option>']
+        .concat(vids.map((it) => `<option value="${escapeHtml(it.id)}" ${it.id === p.videoId ? 'selected' : ''}>${escapeHtml(it.name)}</option>`))
+        .join('');
+    }).catch(() => {});
+
     addSection('Playback Controls');
     const ctrl = document.createElement('div');
     ctrl.className = 'row-gap wrap mt-sm';
@@ -4164,7 +4214,40 @@ function renderInspector() {
     addColor('Border Color', p.borderColor || '#6366f1', (v) => { p.borderColor = v; });
     addChromaBlock('Green Screen (Remove BG)');
   } else if (s.type === 'image') {
-    addSection('Image / GIF');
+    addSection('Image / GIF (Upload or Library)');
+    const upImgBtn = document.createElement('label');
+    upImgBtn.className = 'btn btn-xs btn-primary file-btn full';
+    upImgBtn.style.marginBottom = '6px';
+    upImgBtn.innerHTML = 'Upload Photo / GIF<input type="file" accept="image/*" hidden />';
+    upImgBtn.querySelector('input').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0]; e.target.value = '';
+      if (!f) return;
+      try {
+        const entry = await saveVideoBlob(f, f.name);
+        p.mediaId = entry.id;
+        p.src = URL.createObjectURL(f);
+        s.name = entry.name.slice(0, 28);
+        saveState(); renderSources(); renderInspector(); renderVideoLibrary();
+        showToast(`Loaded "${entry.name}"!`, 'ok');
+      } catch (err) {
+        showToast(`Image upload failed: ${err.message}`, 'err');
+      }
+    });
+    dyn.appendChild(upImgBtn);
+    const libImgSel = addSelect('Choose from Library', p.mediaId || '', [['', '— Select saved photo/GIF —']], async (v) => {
+      p.mediaId = v;
+      if (v) {
+        const blob = await getVideoBlob(v);
+        if (blob) p.src = URL.createObjectURL(blob);
+      }
+      saveState();
+    });
+    listVideoEntries().then((items) => {
+      const imgs = items.filter((it) => ['photo', 'gif'].includes(it.kind) || (it.type || '').startsWith('image/'));
+      libImgSel.innerHTML = ['<option value="">— Select saved photo/GIF —</option>']
+        .concat(imgs.map((it) => `<option value="${escapeHtml(it.id)}" ${it.id === p.mediaId ? 'selected' : ''}>${escapeHtml(it.name)}</option>`))
+        .join('');
+    }).catch(() => {});
     addField('Image URL', `<input type="url" value="${escapeHtml((p.src || '').startsWith('data:') || (p.src || '').startsWith('blob:') ? '' : (p.src || ''))}" placeholder="https://.../logo.png" />`).addEventListener('change', (e) => {
       if (!e.target.value || isSafeHttpUrl(e.target.value)) { p.src = e.target.value; saveState(); }
     });
@@ -4180,6 +4263,7 @@ function renderInspector() {
     addSelect('Frame Shape', p.shape || 'rect', shapeOptions, (v) => { p.shape = v; });
     addSlider('Border Width', Number(p.borderWidth) || 0, 0, 20, 1, 'px', (v) => { p.borderWidth = v; });
     addColor('Border Color', p.borderColor || '#6366f1', (v) => { p.borderColor = v; });
+    addChromaBlock('Remove BG Color (Chroma)');
   } else if (s.type === 'widget') {
     addSection('Browser Widget');
     addField('Widget URL', `<input type="url" value="${escapeHtml(p.url || '')}" placeholder="https://..." />`).addEventListener('change', (e) => {
@@ -4285,6 +4369,7 @@ function renderInspector() {
     addSection('Shape / Arrow / Ring');
     addSelect('Shape', p.shapeType || 'arrow', [['arrow', 'Callout Arrow'], ['rect', 'Rounded Box'], ['circle', 'Circle / Oval'], ['ring', 'Highlight Ring'], ['pill', 'Pill']], (v) => { p.shapeType = v; });
     addColor('Fill Color', p.fillColor || '#6366f1', (v) => { p.fillColor = v; });
+    addSlider('Fill Opacity', Number(p.fillOpacity ?? 25), 0, 100, 5, '%', (v) => { p.fillOpacity = v; });
     addColor('Stroke Color', p.strokeColor || '#38bdf8', (v) => { p.strokeColor = v; });
     addSlider('Stroke Width', Number(p.strokeWidth) || 5, 1, 20, 1, 'px', (v) => { p.strokeWidth = v; });
   } else if (s.type === 'qr') {
@@ -5568,6 +5653,14 @@ async function rehydrateMediaBlobs() {
         if (s.type === 'image' && s.props?.mediaId) {
           const blob = await getVideoBlob(s.props.mediaId);
           if (blob) s.props.src = URL.createObjectURL(blob);
+        }
+        if (s.type === 'slideshow' && Array.isArray(s.props?.slideIds) && s.props.slideIds.length) {
+          const urls = [];
+          for (const id of s.props.slideIds) {
+            const blob = await getVideoBlob(id);
+            if (blob) urls.push(URL.createObjectURL(blob));
+          }
+          if (urls.length) s.props.slides = urls;
         }
       }
     }

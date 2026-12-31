@@ -1,5 +1,5 @@
 /* RelayCast Service Worker — Network-first for app assets so updates never mismatch */
-const CACHE_NAME = 'relaycast-pwa-v20261231af';
+const CACHE_NAME = 'relaycast-pwa-v20261231ag';
 const CORE_ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.json', './widget.html', './js/storage-backup.js', './js/health-remote.js', './js/streamer-overlays.js', './js/pro-broadcast.js', './js/extra-sources.js', './js/voice-waves.js'];
 
 self.addEventListener('install', (event) => {
