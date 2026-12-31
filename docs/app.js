@@ -194,7 +194,7 @@ function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
         const entry = websiteFrameEls.get(s.id);
         if (entry && localHtmlCache.has(p.localHtmlId)) {
           entry.bundle = localHtmlCache.get(p.localHtmlId);
-          entry.frame.src = `sandbox.html?v=20261231bf&r=${Date.now()}`;
+          entry.frame.src = `sandbox.html?v=20261231bg&r=${Date.now()}`;
           showToast('Reloaded local HTML bundle!', 'info');
         }
       });
@@ -4464,21 +4464,13 @@ function renderInspector() {
         } catch (err) {
           if (err?.name === 'AbortError') return;
           showToast('Screen eyedropper unavailable — use the Key Color picker below or BG Blend Mode.', 'warn');
-          if (keyColorInput) {
-            p.chromaEnabled = true;
-            saveState();
-            keyColorInput.click();
-          }
+          if (keyColorInput) keyColorInput.click();
           return;
         }
       }
       if (isIframeOnly) {
         showToast('Your browser blocks reading Website iframe pixels directly — use the Key Color picker below or BG Blend Mode.', 'warn');
-        if (keyColorInput) {
-          p.chromaEnabled = true;
-          saveState();
-          keyColorInput.click();
-        }
+        if (keyColorInput) keyColorInput.click();
         return;
       }
       setChromaPickingMode(s.id);
@@ -4968,7 +4960,7 @@ function renderInspector() {
       if (!entry) return;
       if (p.localHtmlId && localHtmlCache.has(p.localHtmlId)) {
         entry.bundle = localHtmlCache.get(p.localHtmlId);
-        entry.frame.src = `sandbox.html?v=20261231bf&r=${Date.now()}`;
+        entry.frame.src = `sandbox.html?v=20261231bg&r=${Date.now()}`;
         showToast('Reloaded local HTML bundle!', 'info');
       } else if (p.url && isSafeHttpUrl(p.url)) {
         entry.frame.src = p.url;
@@ -6758,7 +6750,7 @@ function syncWebsiteIframes() {
           // properly renders SVG chroma filters, animations, and images without blanking.
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
           frame.setAttribute('referrerpolicy', 'no-referrer');
-          frame.src = 'sandbox.html?v=20261231bf';
+          frame.src = 'sandbox.html?v=20261231bg';
         } else {
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
           frame.setAttribute('referrerpolicy', 'no-referrer');
