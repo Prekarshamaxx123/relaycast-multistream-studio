@@ -634,7 +634,7 @@ code, pre {
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
 }
 
-#stageCanvas { width: 100%; height: 100%; display: block; cursor: default; }
+#stageCanvas { width: 100%; height: 100%; display: block; cursor: default; touch-action: none; user-select: none; -webkit-user-select: none; }
 #stageCanvas.dragging { cursor: grabbing; }
 
 .stage-badge {

@@ -195,7 +195,7 @@ function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
         const entry = websiteFrameEls.get(s.id);
         if (entry && localHtmlCache.has(p.localHtmlId)) {
           entry.bundle = localHtmlCache.get(p.localHtmlId);
-          entry.frame.src = `sandbox.html?v=20261231bk&r=${Date.now()}`;
+          entry.frame.src = `sandbox.html?v=20261231bl&r=${Date.now()}`;
           showToast('Reloaded local HTML bundle!', 'info');
         }
       });
@@ -3568,19 +3568,19 @@ canvas.addEventListener('pointerdown', (ev) => {
   const cur = selectedSource();
   const isFullChromaOverlay = (s) => (s.type === 'website' || s.type === 'widget') && !!s.props?.chromaEnabled && s.w >= BASE_W * 0.85 && s.h >= BASE_H * 0.85;
   if (cur && cur.visible && !cur.locked && pt.x >= cur.x + cur.w - 18 && pt.x <= cur.x + cur.w + 8 && pt.y >= cur.y + cur.h - 18 && pt.y <= cur.y + cur.h + 8) {
+    ev.preventDefault();
     dragState = { mode: 'resize', sourceId: cur.id, startX: pt.x, startY: pt.y, origX: cur.x, origY: cur.y, origW: cur.w, origH: cur.h };
     canvas.classList.add('dragging');
     $('canvasWrap')?.classList.add('dragging-source');
-    try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
     return;
   }
   // If user already selected a source (e.g. Mic/Camera/Image/Text), dragging inside it moves it directly
   // instead of accidentally grabbing a full-screen overlay above it.
   if (cur && cur.visible && !cur.locked && !isFullChromaOverlay(cur) && pt.x >= cur.x && pt.x <= cur.x + cur.w && pt.y >= cur.y && pt.y <= cur.y + cur.h) {
+    ev.preventDefault();
     dragState = { mode: 'move', sourceId: cur.id, startX: pt.x, startY: pt.y, origX: cur.x, origY: cur.y, origW: cur.w, origH: cur.h };
     canvas.classList.add('dragging');
     $('canvasWrap')?.classList.add('dragging-source');
-    try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
     return;
   }
   for (let i = sc.sources.length - 1; i >= 0; i--) {
@@ -3590,11 +3590,11 @@ canvas.addEventListener('pointerdown', (ev) => {
     // let canvas clicks pass through them so Mic/Camera/Lower-Third/Image underneath can be dragged freely!
     if (isFullChromaOverlay(s)) continue;
     if (pt.x >= s.x && pt.x <= s.x + s.w && pt.y >= s.y && pt.y <= s.y + s.h) {
+      ev.preventDefault();
       selectedSourceId = s.id;
       dragState = { mode: 'move', sourceId: s.id, startX: pt.x, startY: pt.y, origX: s.x, origY: s.y, origW: s.w, origH: s.h };
       canvas.classList.add('dragging');
       $('canvasWrap')?.classList.add('dragging-source');
-      try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
       renderSources();
       renderInspector();
       openCategory('inspector');
@@ -3680,7 +3680,6 @@ function endCanvasDrag() {
 }
 window.addEventListener('pointerup', endCanvasDrag);
 window.addEventListener('pointercancel', endCanvasDrag);
-canvas.addEventListener('lostpointercapture', endCanvasDrag);
 window.addEventListener('blur', endCanvasDrag);
 
 // Scenes List (Right Rail)
@@ -5041,7 +5040,7 @@ function renderInspector() {
       if (!entry) return;
       if (p.localHtmlId && localHtmlCache.has(p.localHtmlId)) {
         entry.bundle = localHtmlCache.get(p.localHtmlId);
-        entry.frame.src = `sandbox.html?v=20261231bk&r=${Date.now()}`;
+        entry.frame.src = `sandbox.html?v=20261231bl&r=${Date.now()}`;
         showToast('Reloaded local HTML bundle!', 'info');
       } else if (p.url && isSafeHttpUrl(p.url)) {
         entry.frame.src = p.url;
@@ -6848,7 +6847,7 @@ function syncWebsiteIframes() {
           // properly renders SVG chroma filters, animations, and images without blanking.
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
           frame.setAttribute('referrerpolicy', 'no-referrer');
-          frame.src = 'sandbox.html?v=20261231bk';
+          frame.src = 'sandbox.html?v=20261231bl';
         } else {
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
           frame.setAttribute('referrerpolicy', 'no-referrer');
