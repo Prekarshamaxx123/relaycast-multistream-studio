@@ -457,6 +457,33 @@ code, pre {
 .preset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .preset-stack { display: flex; flex-direction: column; gap: 8px; }
 
+.sub-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.sub-tab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 6px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: 120ms ease;
+}
+.sub-tab:hover { color: var(--text); }
+.sub-tab.active { background: var(--accent); color: #fff; }
+
+.sub-pane { display: none; flex-direction: column; gap: 8px; flex: 1; min-height: 0; overflow-y: auto; }
+.sub-pane.active { display: flex; }
+
 .preset-card {
   display: flex;
   flex-direction: column;
