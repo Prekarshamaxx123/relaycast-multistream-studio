@@ -6732,7 +6732,9 @@ function startRecorderOnWs(mime) {
   const captureTarget = (appState.studioMode && programCanvas) ? programCanvas : canvas;
   captureTarget.width = outW; captureTarget.height = outH;
   const stageTrack = live.stageCaptureStream?.getVideoTracks()?.[0];
-  const tracks = (stageTrack && stageTrack.readyState === 'live')
+  const isStageCapturing = !!(stageTrack && stageTrack.readyState === 'live');
+  $('canvasWrap')?.classList.toggle('stage-capturing', isStageCapturing);
+  const tracks = isStageCapturing
     ? [stageTrack]
     : [...captureTarget.captureStream(p.fps).getVideoTracks()];
   if (tracks[0] && 'contentHint' in tracks[0] && media.screenStream) {
@@ -6912,6 +6914,7 @@ async function stopLive() {
   live.active = false; clearInterval(live.clockTimer); clearInterval(live.statusTimer); clearDelayQueue();
   if (live.recorder) { try { live.recorder.stop(); } catch (_) {} live.recorder = null; }
   if (live.stageCaptureStream) { try { live.stageCaptureStream.getTracks().forEach((t) => t.stop()); } catch (_) {} live.stageCaptureStream = null; }
+  $('canvasWrap')?.classList.remove('stage-capturing');
   if (live.ws) { try { live.ws.close(); } catch (_) {} live.ws = null; }
   if (appState.vps.connected) { try { await vpsFetch('/api/stream/stop', { method: 'POST' }); } catch (_) {} }
   live.targetStatuses.clear();
