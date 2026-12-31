@@ -1294,7 +1294,41 @@ input:focus, select:focus { border-color: var(--accent); }
   transform-origin: center center;
 }
 .website-embed-wrap.interactive { pointer-events: auto; }
+.canvas-wrap.dragging-source .website-embed-wrap.interactive,
 .canvas-wrap.picking-chroma .website-embed-wrap.interactive { pointer-events: none !important; }
+.website-embed-wrap.selected-src {
+  box-shadow: 0 0 0 2px #38bdf8;
+}
+.website-drag-handle {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 6;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(14, 165, 233, 0.92);
+  color: #fff;
+  font: 700 10px Inter, system-ui, sans-serif;
+  cursor: move;
+  pointer-events: auto;
+  user-select: none;
+  display: none;
+}
+.website-resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  z-index: 6;
+  background: #38bdf8;
+  border-top-left-radius: 4px;
+  cursor: nwse-resize;
+  pointer-events: auto;
+  display: none;
+}
+.website-embed-wrap.selected-src .website-drag-handle,
+.website-embed-wrap.selected-src .website-resize-handle { display: block; }
 .canvas-wrap.picking-chroma #stageCanvas { cursor: crosshair !important; }
 .canvas-wrap.picking-chroma { box-shadow: 0 0 0 2px #22c55e, 0 20px 60px rgba(0, 0, 0, 0.55); }
 .chroma-loupe {
