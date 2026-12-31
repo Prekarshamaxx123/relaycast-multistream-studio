@@ -6132,6 +6132,18 @@ function syncWebsiteIframes() {
   }
 }
 
+// Wire 1-click Copy buttons on Home VPS 24/7 & Permanent Tunnel Guide
+document.querySelectorAll('.copy-cmd-btn[data-copy-target]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const el = $(btn.dataset.copyTarget);
+    if (!el) return;
+    copyToClipboard(el.textContent.trim(), 'Command');
+    const orig = btn.textContent;
+    btn.textContent = 'Copied!';
+    setTimeout(() => { btn.textContent = orig; }, 1600);
+  });
+});
+
 // Register PWA Service Worker (installable desktop/mobile web app, network-first updates)
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => {
