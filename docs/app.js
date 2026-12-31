@@ -7396,6 +7396,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
       [appState.destinations.some((d) => d.enabled), 'Platform enabled'],
       [hasActiveMic(), 'Microphone active'],
       [!!(appState.meta?.title || '').trim(), 'Stream title filled'],
+      [!!(appState.meta?.thumbnail || ''), 'Thumbnail ready (1280×720)'],
     ];
     box.innerHTML = checks.map(([ok, lbl]) => `<div>${ok ? '[OK]' : '[  ]'} ${lbl}</div>`).join('');
   }
@@ -7411,6 +7412,100 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
       copyToClipboard(txt, 'Stream metadata');
     });
   }
+
+  // 13b. Live Stream Thumbnail Manager (1280x720 JPG < 2 MB, Upload / Capture Preview / Download / Add to Scene)
+  function renderThumbnailCard() {
+    const img = $('thumbPreviewImg');
+    const hint = $('thumbEmptyHint');
+    const info = $('thumbSizeInfo');
+    const pill = $('pillThumb');
+    const dataUrl = appState.meta?.thumbnail || '';
+    const hasThumb = !!dataUrl;
+    if (img) {
+      if (hasThumb) { img.src = dataUrl; img.classList.remove('hidden'); }
+      else { img.removeAttribute('src'); img.classList.add('hidden'); }
+    }
+    if (hint) hint.classList.toggle('hidden', hasThumb);
+    if (pill) { pill.textContent = hasThumb ? 'READY' : 'NONE'; pill.classList.toggle('on', hasThumb); }
+    if ($('thumbDownloadBtn')) $('thumbDownloadBtn').disabled = !hasThumb;
+    if ($('thumbUseSceneBtn')) $('thumbUseSceneBtn').disabled = !hasThumb;
+    if ($('thumbClearBtn')) $('thumbClearBtn').disabled = !hasThumb;
+    if (info) {
+      if (!hasThumb) { info.textContent = ''; }
+      else {
+        const kb = Math.round(((dataUrl.length - dataUrl.indexOf(',') - 1) * 3) / 4 / 1024);
+        info.textContent = `1280×720 JPG • ~${kb} KB ${kb < 2048 ? '(OK for YouTube / FB < 2 MB)' : '(Compress smaller)'}`;
+      }
+    }
+    renderPreStreamChecklist();
+  }
+  function encode1280x720Thumb(srcEl) {
+    const off = document.createElement('canvas');
+    off.width = 1280; off.height = 720;
+    const octx = off.getContext('2d');
+    octx.fillStyle = '#090d16';
+    octx.fillRect(0, 0, 1280, 720);
+    const sw = srcEl.naturalWidth || srcEl.videoWidth || srcEl.width || 1280;
+    const sh = srcEl.naturalHeight || srcEl.videoHeight || srcEl.height || 720;
+    const sr = sw / sh, tr = 1280 / 720;
+    let dx = 0, dy = 0, dw = 1280, dh = 720;
+    if (sr > tr) { dw = 720 * sr; dx = (1280 - dw) / 2; }
+    else { dh = 1280 / sr; dy = (720 - dh) / 2; }
+    octx.drawImage(srcEl, dx, dy, dw, dh);
+    let url = off.toDataURL('image/jpeg', 0.86);
+    if (url.length > 1_800_000) url = off.toDataURL('image/jpeg', 0.68);
+    return url;
+  }
+  $('thumbUploadInput')?.addEventListener('change', (e) => {
+    const f = e.target.files?.[0]; e.target.value = '';
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const im = new Image();
+      im.onload = () => {
+        appState.meta.thumbnail = encode1280x720Thumb(im);
+        saveState(); renderThumbnailCard();
+        showToast('Thumbnail saved (1280×720 JPG)!', 'ok');
+      };
+      im.onerror = () => showToast('Could not read image file.', 'err');
+      im.src = String(reader.result);
+    };
+    reader.readAsDataURL(f);
+  });
+  $('thumbCaptureBtn')?.addEventListener('click', () => {
+    try {
+      appState.meta.thumbnail = encode1280x720Thumb(canvas);
+      saveState(); renderThumbnailCard();
+      showToast('Captured current preview as 1280×720 thumbnail!', 'ok');
+    } catch (err) {
+      showToast(`Could not capture preview: ${err.message}`, 'warn');
+    }
+  });
+  $('thumbDownloadBtn')?.addEventListener('click', () => {
+    const dataUrl = appState.meta?.thumbnail;
+    if (!dataUrl) return;
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `relaycast-thumbnail-${Date.now()}.jpg`;
+    a.click();
+    showToast('Thumbnail downloaded!', 'ok');
+  });
+  $('thumbUseSceneBtn')?.addEventListener('click', () => {
+    const dataUrl = appState.meta?.thumbnail;
+    const sc = activeScene();
+    if (!dataUrl || !sc) return;
+    const src = createSourceByType('image', { name: 'Stream Thumbnail', x: 0, y: 0, w: BASE_W, h: BASE_H, props: { src: dataUrl, fit: 'cover' } });
+    sc.sources.push(src);
+    selectedSourceId = src.id;
+    saveState(); renderSources(); renderInspector();
+    showToast('Thumbnail added to current scene!', 'ok');
+  });
+  $('thumbClearBtn')?.addEventListener('click', () => {
+    delete appState.meta.thumbnail;
+    saveState(); renderThumbnailCard();
+    showToast('Thumbnail cleared.', 'info');
+  });
+  renderThumbnailCard();
 
   // 14. Custom Hotkeys Editor + Listener
   const hkGrid = $('hotkeysEditorGrid');

@@ -15,7 +15,7 @@
   <link rel="canonical" href="https://prekarshamaxx123.github.io/relaycast-multistream-studio/" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23fff'/%3E%3C/svg%3E" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=20261231bo" />
+  <link rel="stylesheet" href="style.css?v=20261231bp" />
 </head>
 <body>
   <!-- TOP NAVIGATION BAR -->
@@ -1033,6 +1033,31 @@
               </div>
             </details>
 
+            <details class="pro-card" open>
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="14" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 18"/></svg></span>
+                <span class="pro-meta"><strong>Live Thumbnail</strong><small>1280×720 (&lt; 2 MB) cover</small></span>
+                <span class="pro-pill" id="pillThumb">NONE</span>
+              </summary>
+              <div class="pro-card-body">
+                <div id="thumbPreviewWrap" style="width:100%;aspect-ratio:16/9;border-radius:8px;overflow:hidden;border:1px dashed var(--border);background:rgba(15,23,42,0.7);display:grid;place-items:center;margin-bottom:6px;">
+                  <img id="thumbPreviewImg" alt="Stream thumbnail preview" class="hidden" style="width:100%;height:100%;object-fit:cover;display:block;" />
+                  <span id="thumbEmptyHint" class="muted tiny">No thumbnail yet (1280×720)</span>
+                </div>
+                <div class="muted tiny" id="thumbSizeInfo" style="margin-bottom:6px;"></div>
+                <div class="row-gap" style="margin-bottom:5px;">
+                  <label class="btn btn-xs btn-primary file-btn" style="flex:1;">Upload Image<input type="file" id="thumbUploadInput" accept="image/png,image/jpeg,image/webp" hidden /></label>
+                  <button type="button" class="btn btn-xs btn-ghost" id="thumbCaptureBtn" style="flex:1;">Capture Preview</button>
+                </div>
+                <div class="row-gap" style="margin-bottom:5px;">
+                  <button type="button" class="btn btn-xs btn-ghost" id="thumbDownloadBtn" style="flex:1;" disabled>Download JPG</button>
+                  <button type="button" class="btn btn-xs btn-ghost" id="thumbUseSceneBtn" style="flex:1;" disabled>Add to Scene</button>
+                  <button type="button" class="btn btn-xs btn-danger-ghost" id="thumbClearBtn" disabled>Clear</button>
+                </div>
+                <p class="muted tiny" style="margin:2px 0 0;line-height:1.35;">RTMP stream keys carry video &amp; audio only — upload this 1280×720 JPG (&lt; 2 MB) to YouTube Studio / Facebook Live.</p>
+              </div>
+            </details>
+
             <details class="pro-card">
               <summary class="pro-card-head">
                 <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
@@ -1438,13 +1463,13 @@ ALLOWED_ORIGINS=https://prekarshamaxx123.github.io bash install.sh</pre>
   <div id="mediaSink" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="js/storage-backup.js?v=20261231bo"></script>
-  <script src="js/health-remote.js?v=20261231bo"></script>
-  <script src="js/streamer-overlays.js?v=20261231bo"></script>
-  <script src="js/pro-broadcast.js?v=20261231bo"></script>
-  <script src="js/extra-sources.js?v=20261231bo"></script>
-  <script src="js/voice-waves.js?v=20261231bo"></script>
-  <script src="js/schedule.js?v=20261231bo"></script>
-  <script src="app.js?v=20261231bo"></script>
+  <script src="js/storage-backup.js?v=20261231bp"></script>
+  <script src="js/health-remote.js?v=20261231bp"></script>
+  <script src="js/streamer-overlays.js?v=20261231bp"></script>
+  <script src="js/pro-broadcast.js?v=20261231bp"></script>
+  <script src="js/extra-sources.js?v=20261231bp"></script>
+  <script src="js/voice-waves.js?v=20261231bp"></script>
+  <script src="js/schedule.js?v=20261231bp"></script>
+  <script src="app.js?v=20261231bp"></script>
 </body>
 </html>
