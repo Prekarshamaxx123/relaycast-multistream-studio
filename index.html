@@ -15,7 +15,7 @@
   <link rel="canonical" href="https://prekarshamaxx123.github.io/relaycast-multistream-studio/" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23fff'/%3E%3C/svg%3E" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=20261231bz" />
+  <link rel="stylesheet" href="style.css?v=20261231ca" />
 </head>
 <body>
   <!-- TOP NAVIGATION BAR -->
@@ -74,6 +74,9 @@
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
         <input type="file" id="topImportInput" accept="application/json,.json" hidden />
       </label>
+      <button class="btn btn-sm btn-ghost icon-only" id="openSettingsBtn" title="Studio Settings (Quality, Delay, Noise Gate)" aria-label="Settings">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09c-.658.003-1.25.396-1.51 1z"/></svg>
+      </button>
       <button class="btn btn-sm btn-primary" id="goLiveBtn" disabled>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><circle cx="12" cy="12" r="7"/></svg>
         <span>Go Live</span>
@@ -1542,16 +1545,126 @@ ALLOWED_ORIGINS=https://prekarshamaxx123.github.io bash install.sh</pre>
     </div>
   </div>
 
+  <!-- OBS-STYLE STUDIO SETTINGS MODAL -->
+  <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-card gl-modal">
+      <div class="gl-head">
+        <h3 id="settingsModalTitle">Studio Settings</h3>
+        <button type="button" class="icon-btn" id="setCloseBtn" aria-label="Close Settings">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="subtab-bar" style="margin-bottom:12px;">
+        <button type="button" class="subtab-btn active" data-set-tab="output">Output</button>
+        <button type="button" class="subtab-btn" data-set-tab="network">Network &amp; Delay</button>
+        <button type="button" class="subtab-btn" data-set-tab="sound">Sound &amp; Gate</button>
+      </div>
+      <div class="gl-body">
+        <!-- OUTPUT TAB -->
+        <div class="set-pane" data-set-pane="output">
+          <label class="field"><span>Output Resolution &amp; FPS</span>
+            <select id="setQualityMode" class="select-xs"></select>
+          </label>
+          <div class="grid-2" style="margin-top:8px;">
+            <label class="field"><span>Stream Source Mode</span>
+              <select id="setStreamMode" class="select-xs">
+                <option value="browser">Web Studio (Browser)</option>
+                <option value="obs">OBS Studio (RTMP)</option>
+              </select>
+            </label>
+            <label class="field"><span>Canvas Orientation</span>
+              <select id="setVerticalMode" class="select-xs">
+                <option value="0">Landscape (16:9)</option>
+                <option value="1">Vertical (9:16)</option>
+              </select>
+            </label>
+          </div>
+          <label class="check-row" style="margin-top:10px;display:flex;align-items:center;gap:8px;">
+            <input type="checkbox" id="setAutoRecord" />
+            <span>Auto-record local backup (.webm) when going live</span>
+          </label>
+          <p class="muted tiny" id="setCodecInfo" style="margin-top:10px;">Upload captures exact selected resolution &amp; FPS. Use Chrome/Edge/Brave for sharpest H.264/VP9 encoding.</p>
+        </div>
+
+        <!-- NETWORK & DELAY TAB -->
+        <div class="set-pane hidden" data-set-pane="network">
+          <label class="field">
+            <span style="display:flex;justify-content:space-between;"><span>Stream Delay / Upload Buffer (Low Internet)</span><strong id="setStreamDelayVal">0s</strong></span>
+            <input type="range" id="setStreamDelay" min="0" max="15" step="1" value="0" />
+          </label>
+          <p class="muted tiny" style="margin:-2px 0 10px;">Buffers encoded chunks before uploading so brief Wi-Fi/mobile drops don&apos;t stutter your live stream. Set 3–8s for unstable internet.</p>
+          <div class="grid-2">
+            <label class="field"><span>Auto-Reconnect Delay (s)</span>
+              <input type="number" id="setReconnectDelay" min="1" max="15" step="1" value="3" />
+            </label>
+            <label class="field"><span>VPS Failover Timeout (s)</span>
+              <input type="number" id="setFailoverTimeout" min="3" max="30" step="1" value="6" />
+            </label>
+          </div>
+          <label class="field" style="margin-top:8px;"><span>Failover Screen Mode</span>
+            <select id="setFailoverMode" class="select-xs">
+              <option value="animated">Animated Signal Lost</option>
+              <option value="cyber_grid">Cyber Grid</option>
+              <option value="radar">Radar Pulse</option>
+              <option value="glitch">Glitch Bars</option>
+              <option value="wave">Wave Gradient</option>
+              <option value="static">Clean Dark Card</option>
+              <option value="media">Custom Uploaded Media</option>
+            </select>
+          </label>
+          <p class="muted tiny" id="setBufferStatus" style="margin-top:10px;">Queue: Idle (0 chunks buffered)</p>
+        </div>
+
+        <!-- SOUND & GATE TAB -->
+        <div class="set-pane hidden" data-set-pane="sound">
+          <label class="check-row" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+            <span style="display:flex;align-items:center;gap:8px;">
+              <input type="checkbox" id="setNoiseClean" />
+              <span>Enable Voice Cleaner &amp; Noise Gate</span>
+            </span>
+            <span class="status-chip" id="setGateStatePill" style="padding:2px 8px;font-size:11px;">BYPASS</span>
+          </label>
+          <label class="field">
+            <span style="display:flex;justify-content:space-between;"><span>Noise Gate Threshold</span><strong id="setNoiseGateVal">8%</strong></span>
+            <input type="range" id="setNoiseGate" min="0" max="40" step="1" value="8" />
+          </label>
+          <p class="muted tiny" style="margin:-2px 0 10px;">Higher value cuts louder background noise (fan/keyboard). Works even when browser tab is in the background.</p>
+          <div class="grid-2">
+            <label class="field"><span>Voice Filter Preset</span>
+              <select id="setVoicePreset" class="select-xs">
+                <option value="natural">Natural</option>
+                <option value="podcast">Podcast (Recommended)</option>
+                <option value="strong">Strong Noise Cut</option>
+              </select>
+            </label>
+            <label class="field">
+              <span style="display:flex;justify-content:space-between;"><span>Mic Volume</span><strong id="setMicVolVal">100%</strong></span>
+              <input type="range" id="setMicVol" min="0" max="150" step="1" value="100" />
+            </label>
+          </div>
+          <label class="check-row" style="margin-top:10px;display:flex;align-items:center;gap:8px;">
+            <input type="checkbox" id="setDucking" />
+            <span>Auto-duck background music while speaking</span>
+          </label>
+        </div>
+      </div>
+      <div class="gl-foot">
+        <span class="muted tiny" style="margin-right:auto;">All changes auto-save locally</span>
+        <button type="button" class="btn btn-sm btn-primary" id="setDoneBtn">Done</button>
+      </div>
+    </div>
+  </div>
+
   <div id="mediaSink" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="js/storage-backup.js?v=20261231bz"></script>
-  <script src="js/health-remote.js?v=20261231bz"></script>
-  <script src="js/streamer-overlays.js?v=20261231bz"></script>
-  <script src="js/pro-broadcast.js?v=20261231bz"></script>
-  <script src="js/extra-sources.js?v=20261231bz"></script>
-  <script src="js/voice-waves.js?v=20261231bz"></script>
-  <script src="js/schedule.js?v=20261231bz"></script>
-  <script src="app.js?v=20261231bz"></script>
+  <script src="js/storage-backup.js?v=20261231ca"></script>
+  <script src="js/health-remote.js?v=20261231ca"></script>
+  <script src="js/streamer-overlays.js?v=20261231ca"></script>
+  <script src="js/pro-broadcast.js?v=20261231ca"></script>
+  <script src="js/extra-sources.js?v=20261231ca"></script>
+  <script src="js/voice-waves.js?v=20261231ca"></script>
+  <script src="js/schedule.js?v=20261231ca"></script>
+  <script src="app.js?v=20261231ca"></script>
 </body>
 </html>
