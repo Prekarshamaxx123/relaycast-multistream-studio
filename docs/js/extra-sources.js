@@ -476,7 +476,7 @@
           ctx.drawImage(cap.video, s.x, s.y, s.w, s.h);
         }
         ctx.restore();
-      } else if (!p.url && !helpers.isExportFrame) {
+      } else if (!p.url && !p.localHtmlId && !helpers.isExportFrame) {
         ctx.save();
         ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
         rrect(ctx, s.x, s.y, s.w, s.h, p.shape === 'rect' ? 0 : 12); ctx.fill();
