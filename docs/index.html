@@ -5,272 +5,428 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; img-src 'self' data: blob: https:; media-src 'self' blob:; frame-src https: http:; base-uri 'self'; form-action 'self';" />
   <meta name="referrer" content="no-referrer" />
-  <title>RelayCast — Free Self-Hosted Multistream Studio &amp; RTMP VPS Relay</title>
+  <title>RelayCast — Multistream Studio &amp; RTMP VPS Relay</title>
   <meta name="description" content="Stream once from your internet connection to your own VPS and multistream to YouTube, Facebook, Twitch &amp; custom RTMP/RTMPS platforms. Local-only keys, auto-adjusting quality, scene editor &amp; backup/restore." />
   <meta name="keywords" content="multistream, rtmp relay, self-hosted restream, streamyard alternative, vps livestream, obs multistream, scene editor, adaptive bitrate, youtube facebook multistream" />
   <meta property="og:title" content="RelayCast — Self-Hosted Multistream Studio &amp; VPS Relay" />
-  <meta property="og:description" content="1× upload from home to your VPS → multistream to multiple platforms simultaneously with OBS-style scene editing, plugin import/export, and auto-adjusting quality." />
+  <meta property="og:description" content="1× upload from home to your VPS → multistream to multiple platforms simultaneously with local-only browser keys and auto-adjusting quality." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://prekarshamaxx123.github.io/relaycast-multistream-studio/" />
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:title" content="RelayCast — Multistream Studio &amp; VPS Relay" />
-  <meta name="twitter:description" content="Free self-hosted multistream studio &amp; VPS RTMP relay with browser localStorage keys, OBS scene editor, and plugin backup/restore." />
   <link rel="canonical" href="https://prekarshamaxx123.github.io/relaycast-multistream-studio/" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23fff'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23fff'/%3E%3C/svg%3E" />
   <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- TOP NAVIGATION BAR -->
   <header class="topbar">
-    <div class="brand">
-      <div class="logo-dot"></div>
+    <div class="brand" data-goto="home" role="button" tabindex="0">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2"/><path d="M4.9 19.1a10 10 0 0 1 0-14.2"/></svg>
+      </div>
       <div>
         <div class="brand-name">RelayCast</div>
-        <div class="brand-sub">Browser OBS Studio → Multi-Platform VPS Relay</div>
+        <div class="brand-sub">Multistream Studio</div>
       </div>
     </div>
 
-    <div class="status-strip">
-      <div class="pill" id="vpsStatusPill" title="VPS Connection">
+    <nav class="main-nav" role="tablist">
+      <button class="nav-btn active" data-tab="home">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>
+        <span>Home</span>
+      </button>
+      <button class="nav-btn" data-tab="studio">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg>
+        <span>Studio</span>
+      </button>
+      <button class="nav-btn" data-tab="obs">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 15h6"/><path d="M12 12v6"/></svg>
+        <span>Plugins &amp; Backup</span>
+      </button>
+      <button class="nav-btn" data-tab="destinations">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>
+        <span>Platforms (<span id="destCount">0</span>)</span>
+      </button>
+      <button class="nav-btn" data-tab="vps">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><circle cx="6.5" cy="6.5" r="1"/><circle cx="6.5" cy="17.5" r="1"/></svg>
+        <span>VPS</span>
+      </button>
+    </nav>
+
+    <div class="top-right">
+      <div class="status-chip" id="vpsStatusPill" title="VPS Connection">
         <span class="dot"></span>
-        <span id="vpsStatusText">VPS Disconnected</span>
+        <span id="vpsStatusText">Offline</span>
       </div>
-      <div class="pill" id="qualityPill" title="Auto Adaptive Quality">
-        <span class="label">Quality:</span>
-        <strong id="qualityText">Auto (720p30)</strong>
-      </div>
-      <div class="pill" id="bitratePill" title="Measured Upload Bitrate">
-        <span class="label">Upload:</span>
-        <strong id="bitrateText">0 kbps</strong>
-      </div>
-      <div class="pill live-pill hidden" id="liveTimerPill">
+      <div class="status-chip hidden" id="liveTimerPill">
         <span class="dot live"></span>
         <strong id="liveTimerText">LIVE 00:00</strong>
       </div>
-    </div>
-
-    <div class="top-actions">
-      <button class="btn btn-sm btn-ghost" id="topExportBtn" title="Export full studio backup JSON">Export Backup</button>
-      <label class="btn btn-sm btn-ghost file-btn" title="Import full studio backup or OBS scene collection JSON">
-        Import Backup
+      <button class="btn btn-sm btn-ghost icon-only" id="topExportBtn" title="Export full backup JSON" aria-label="Export backup">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+      </button>
+      <label class="btn btn-sm btn-ghost icon-only file-btn" title="Import backup or OBS scene collection JSON" aria-label="Import backup">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
         <input type="file" id="topImportInput" accept="application/json,.json" hidden />
       </label>
-      <button class="btn btn-primary" id="goLiveBtn" disabled>Go Live</button>
-      <button class="btn btn-danger hidden" id="stopLiveBtn">Stop Live</button>
+      <button class="btn btn-sm btn-primary" id="goLiveBtn" disabled>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><circle cx="12" cy="12" r="7"/></svg>
+        <span>Go Live</span>
+      </button>
+      <button class="btn btn-sm btn-danger hidden" id="stopLiveBtn">Stop</button>
     </div>
   </header>
 
-  <nav class="tabs" role="tablist">
-    <button class="tab active" data-tab="studio">Studio Editor</button>
-    <button class="tab" data-tab="obs">OBS Plugins &amp; Backup</button>
-    <button class="tab" data-tab="destinations">Destinations (<span id="destCount">0</span>)</button>
-    <button class="tab" data-tab="vps">VPS Connect</button>
-  </nav>
-
-  <main class="container">
-    <!-- TAB: STUDIO (OBS-STYLE EDITOR) -->
-    <section class="panel active" id="tab-studio">
-      <div class="obs-stage-row">
-        <div class="stage-col">
-          <div class="canvas-wrap" id="canvasWrap">
-            <canvas id="stageCanvas" width="1280" height="720"></canvas>
-            <div class="stage-badge" id="stageBadge">PREVIEW</div>
-            <div class="stage-tip" id="stageTip">Click a source to select • Drag to move • Drag bottom-right corner to resize</div>
+  <!-- VIEW: HOME / SETUP WIZARD (STREAMLABS-STYLE) -->
+  <section class="view active" id="tab-home">
+    <div class="home-shell">
+      <div class="home-hero">
+        <div class="hero-copy">
+          <div class="eyebrow">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>Local-only keys • 1× Upload • Multi-Platform</span>
           </div>
-
-          <div class="control-bar">
-            <div class="control-group">
-              <button class="btn btn-sm" id="toggleCamBtn">Start Camera</button>
-              <button class="btn btn-sm" id="toggleScreenBtn">Share Screen</button>
-              <button class="btn btn-sm" id="toggleWidgetPreviewBtn">Widget Frames: On</button>
-            </div>
-            <div class="control-group">
-              <label class="inline-label">Mode
-                <select id="streamModeSelect">
-                  <option value="browser" selected>Browser Studio</option>
-                  <option value="obs">OBS → VPS Relay</option>
-                </select>
-              </label>
-              <label class="inline-label">Quality
-                <select id="qualityModeSelect">
-                  <option value="auto" selected>Auto (360p–720p)</option>
-                  <option value="1080p30">Manual 1080p30</option>
-                  <option value="720p30">Manual 720p30</option>
-                  <option value="540p30">Manual 540p30</option>
-                  <option value="480p30">Manual 480p30</option>
-                  <option value="360p24">Manual 360p24</option>
-                </select>
-              </label>
-            </div>
+          <h1>Stream once. Reach every platform.</h1>
+          <p class="hero-sub">Set up your relay server, streaming keys, and starting scene below — then jump straight into your full-screen studio.</p>
+          <div class="hero-actions">
+            <button class="btn btn-lg btn-primary" id="enterStudioBtn">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>Enter Studio</span>
+            </button>
+            <button class="btn btn-lg btn-ghost" data-goto="vps">Connect VPS</button>
           </div>
         </div>
 
-        <!-- RIGHT SIDEBAR: QUICK DESTINATIONS & LIVE OVERLAY -->
-        <aside class="side-col">
-          <div class="card">
-            <div class="card-head tight">
-              <h3>Selected Source Inspector</h3>
-              <button class="btn btn-xs btn-ghost" id="resetSourceTransformBtn">Reset Fit</button>
-            </div>
-            <div id="inspectorEmpty" class="muted small">Select any source from the Sources dock or click directly on the canvas to edit position, size, opacity, rotation &amp; properties.</div>
-            <div id="inspectorBody" class="hidden">
-              <div class="field">
-                <span>Source Name</span>
-                <input type="text" id="propName" />
-              </div>
-              <div class="grid-2">
-                <label class="field"><span>X</span><input type="number" id="propX" step="1" /></label>
-                <label class="field"><span>Y</span><input type="number" id="propY" step="1" /></label>
-                <label class="field"><span>Width</span><input type="number" id="propW" min="20" step="1" /></label>
-                <label class="field"><span>Height</span><input type="number" id="propH" min="20" step="1" /></label>
-                <label class="field"><span>Opacity (%)</span><input type="number" id="propOpacity" min="0" max="100" step="5" /></label>
-                <label class="field"><span>Rotation (°)</span><input type="number" id="propRotation" min="-360" max="360" step="1" /></label>
-              </div>
-              <div id="propDynamic"></div>
-              <div class="row-gap wrap mt-sm">
-                <button class="btn btn-xs btn-ghost" id="propCenterBtn">Center</button>
-                <button class="btn btn-xs btn-ghost" id="propFullBtn">Fill 1280×720</button>
-                <button class="btn btn-xs btn-danger-ghost" id="propDeleteBtn">Delete Source</button>
-              </div>
-            </div>
+        <div class="progress-card">
+          <div class="progress-head">
+            <span>Setup Readiness</span>
+            <strong id="setupProgressLabel">0 / 3 Complete</strong>
           </div>
-
-          <div class="card">
-            <div class="card-head tight">
-              <h3>Active Destinations</h3>
-              <button class="btn btn-xs btn-ghost" data-goto="destinations">Manage</button>
-            </div>
-            <div id="quickDestinations" class="quick-list"></div>
+          <div class="progress-track">
+            <div class="progress-bar" id="setupProgressBar" style="width: 0%;"></div>
           </div>
-        </aside>
+          <div class="check-list">
+            <button class="check-item" data-goto="vps" id="chkVps">
+              <span class="chk-icon"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg></span>
+              <span class="chk-text"><strong>Connect VPS</strong><small>Paste HTTPS URL &amp; Pairing Code</small></span>
+            </button>
+            <button class="check-item" data-goto="destinations" id="chkDest">
+              <span class="chk-icon"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg></span>
+              <span class="chk-text"><strong>Add Platforms</strong><small>YouTube, Facebook, Twitch or RTMP</small></span>
+            </button>
+            <button class="check-item" id="chkCam">
+              <span class="chk-icon"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg></span>
+              <span class="chk-text"><strong>Test Camera &amp; Mic</strong><small>Quick preview check before going live</small></span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      <!-- BOTTOM OBS DOCKS: SCENES | SOURCES | AUDIO MIXER | OVERLAY QUICK-EDIT -->
-      <div class="obs-docks">
-        <div class="dock">
-          <div class="dock-head">
-            <h3>Scenes</h3>
-            <div class="row-gap">
-              <button class="btn btn-xs btn-primary" id="addSceneBtn">+ Scene</button>
-              <button class="btn btn-xs btn-ghost" id="dupSceneBtn" title="Duplicate active scene">Dup</button>
-            </div>
+      <div class="home-grid">
+        <div class="setup-card" data-goto="vps">
+          <div class="card-icon blue">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><circle cx="6.5" cy="6.5" r="1"/><circle cx="6.5" cy="17.5" r="1"/></svg>
           </div>
-          <div class="dock-list" id="scenesList"></div>
+          <h3>1. Relay Server</h3>
+          <p>Run one command on any Linux VPS (ARM or x86) and pair securely with a one-time code.</p>
+          <span class="card-link" id="homeVpsMeta">Configure VPS →</span>
         </div>
 
-        <div class="dock dock-wide">
-          <div class="dock-head">
-            <h3>Sources (<span id="activeSceneLabel">Main</span>)</h3>
-            <div class="row-gap wrap">
-              <select id="addSourceType" class="select-xs">
-                <option value="camera">Camera</option>
-                <option value="screen">Screen Share</option>
-                <option value="text">Text / Label</option>
-                <option value="image">Image / Logo</option>
-                <option value="lowerthird">Lower-Third / Ticker</option>
-                <option value="color">Color Background</option>
-                <option value="widget">OBS Plugin / Browser Widget</option>
-              </select>
-              <button class="btn btn-xs btn-primary" id="addSourceBtn">+ Add Source</button>
-              <label class="btn btn-xs btn-ghost file-btn" title="Upload an image directly into the active scene">
-                + Upload Img
-                <input type="file" id="quickImageInput" accept="image/*" hidden />
-              </label>
-            </div>
+        <div class="setup-card" data-goto="destinations">
+          <div class="card-icon purple">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18"/></svg>
           </div>
-          <div class="dock-list" id="sourcesList"></div>
+          <h3>2. Stream Keys</h3>
+          <p>Store RTMP/RTMPS keys locally inside your browser. Never saved to the server disk.</p>
+          <span class="card-link" id="homeDestMeta">Manage platforms →</span>
         </div>
 
-        <div class="dock">
-          <div class="dock-head">
+        <div class="setup-card" data-goto="obs">
+          <div class="card-icon cyan">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+          </div>
+          <h3>3. Backups &amp; Plugins</h3>
+          <p>Import or export full studio backups, OBS Scene Collections, and browser overlay widgets.</p>
+          <span class="card-link">Open manager →</span>
+        </div>
+
+        <div class="setup-card" id="homeQuickThemeCard">
+          <div class="card-icon green">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 0 0 0 20h1.5a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h4a6 6 0 0 0 0-12Z"/></svg>
+          </div>
+          <h3>4. Theme &amp; Intro</h3>
+          <p>Choose your studio accent color and starting scene before entering the live desk.</p>
+          <div class="swatch-row" id="homeColorSwatches"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW: STUDIO (FULL 100VH WORKSPACE — NO VERTICAL STACKING) -->
+  <section class="view" id="tab-studio">
+    <div class="studio-shell">
+      <!-- Slim Category Icon Rail -->
+      <aside class="cat-rail" aria-label="Studio Categories">
+        <button class="cat-btn active" data-cat="sources" title="Sources &amp; Layers">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+          <span>Sources</span>
+        </button>
+        <button class="cat-btn" data-cat="layouts" title="Layout Presets">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="12" y1="9" x2="12" y2="21"/></svg>
+          <span>Layouts</span>
+        </button>
+        <button class="cat-btn" data-cat="intro" title="Intro &amp; Scene Templates">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>
+          <span>Intro</span>
+        </button>
+        <button class="cat-btn" data-cat="colors" title="Scene Colors &amp; Theme">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1.2"/><circle cx="17.5" cy="10.5" r="1.2"/><circle cx="8.5" cy="7.5" r="1.2"/><circle cx="6.5" cy="12.5" r="1.2"/><path d="M12 2a10 10 0 0 0 0 20h1.5a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h4a6 6 0 0 0 0-12Z"/></svg>
+          <span>Colors</span>
+        </button>
+        <button class="cat-btn" data-cat="audio" title="Audio Mixer">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+          <span>Audio</span>
+        </button>
+        <button class="cat-btn" data-cat="inspector" title="Selected Source Properties">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+          <span>Edit</span>
+        </button>
+      </aside>
+
+      <!-- Category Drawer -->
+      <aside class="cat-drawer">
+        <!-- CATEGORY: SOURCES -->
+        <div class="cat-pane active" id="cat-sources">
+          <div class="pane-head">
+            <h3>Sources</h3>
+            <span class="pane-sub" id="activeSceneLabel">Main</span>
+          </div>
+          <div class="add-row">
+            <select id="addSourceType" class="select-xs flex-1">
+              <option value="camera">Camera</option>
+              <option value="screen">Screen Share</option>
+              <option value="text">Text / Label</option>
+              <option value="image">Image / Logo</option>
+              <option value="lowerthird">Lower-Third / Ticker</option>
+              <option value="color">Color Block</option>
+              <option value="widget">Browser Widget</option>
+            </select>
+            <button class="btn btn-xs btn-primary" id="addSourceBtn">Add</button>
+            <label class="btn btn-xs btn-ghost file-btn" title="Upload image">
+              Img
+              <input type="file" id="quickImageInput" accept="image/*" hidden />
+            </label>
+          </div>
+          <div class="scroll-list" id="sourcesList"></div>
+        </div>
+
+        <!-- CATEGORY: LAYOUTS -->
+        <div class="cat-pane" id="cat-layouts">
+          <div class="pane-head">
+            <h3>Layouts</h3>
+            <span class="pane-sub">One-click arrange</span>
+          </div>
+          <div class="preset-grid" id="layoutPresetsGrid"></div>
+        </div>
+
+        <!-- CATEGORY: INTRO & SCENE TEMPLATES -->
+        <div class="cat-pane" id="cat-intro">
+          <div class="pane-head">
+            <h3>Intro &amp; Scenes</h3>
+            <span class="pane-sub">Ready templates</span>
+          </div>
+          <div class="preset-stack" id="introPresetsGrid"></div>
+        </div>
+
+        <!-- CATEGORY: SCENE COLORS & THEME -->
+        <div class="cat-pane" id="cat-colors">
+          <div class="pane-head">
+            <h3>Scene Colors</h3>
+            <span class="pane-sub">Apply live palette</span>
+          </div>
+          <div class="preset-stack" id="colorThemesGrid"></div>
+          <div class="divider"></div>
+          <label class="field">
+            <span>Custom Backdrop</span>
+            <input type="color" id="customBgColorPicker" value="#0f172a" />
+          </label>
+          <label class="field">
+            <span>Custom Accent</span>
+            <input type="color" id="customAccentColorPicker" value="#6366f1" />
+          </label>
+          <button class="btn btn-xs btn-primary full" id="applyCustomColorsBtn">Apply to Active Scene</button>
+        </div>
+
+        <!-- CATEGORY: AUDIO MIXER -->
+        <div class="cat-pane" id="cat-audio">
+          <div class="pane-head">
             <h3>Audio Mixer</h3>
+            <span class="pane-sub">Live gain</span>
           </div>
           <div class="mixer-channel">
             <div class="mixer-top">
-              <span>Mic / Cam Audio</span>
-              <button class="btn btn-xs" id="toggleMicBtn">Unmute</button>
+              <span>Microphone</span>
+              <button class="btn btn-xs" id="toggleMicBtn">Mute</button>
             </div>
             <div class="meter-track"><div class="meter-fill" id="audioMeterFill"></div></div>
             <input type="range" id="micVolSlider" min="0" max="150" value="100" />
           </div>
           <div class="mixer-channel">
             <div class="mixer-top">
-              <span>Screen / System Audio</span>
-              <button class="btn btn-xs" id="toggleScreenAudioBtn">Unmute</button>
+              <span>Screen Audio</span>
+              <button class="btn btn-xs" id="toggleScreenAudioBtn">Mute</button>
             </div>
             <input type="range" id="screenVolSlider" min="0" max="150" value="100" />
           </div>
-          <div class="muted tiny">Everything saves automatically in your browser <code>localStorage</code>.</div>
+          <div class="muted tiny">Auto-saves locally in your browser.</div>
         </div>
-      </div>
-    </section>
 
-    <!-- TAB: OBS PLUGINS, WIDGETS & BACKUP/RESTORE -->
-    <section class="panel" id="tab-obs">
+        <!-- CATEGORY: SOURCE INSPECTOR -->
+        <div class="cat-pane" id="cat-inspector">
+          <div class="pane-head">
+            <h3>Properties</h3>
+            <button class="btn btn-xs btn-ghost" id="resetSourceTransformBtn">Fit</button>
+          </div>
+          <div id="inspectorEmpty" class="muted small">Click any source on the canvas or in Sources to edit position, size, opacity, rotation, and text/colors.</div>
+          <div id="inspectorBody" class="hidden">
+            <label class="field"><span>Name</span><input type="text" id="propName" /></label>
+            <div class="grid-2">
+              <label class="field"><span>X</span><input type="number" id="propX" step="1" /></label>
+              <label class="field"><span>Y</span><input type="number" id="propY" step="1" /></label>
+              <label class="field"><span>Width</span><input type="number" id="propW" min="20" step="1" /></label>
+              <label class="field"><span>Height</span><input type="number" id="propH" min="20" step="1" /></label>
+              <label class="field"><span>Opacity %</span><input type="number" id="propOpacity" min="0" max="100" step="5" /></label>
+              <label class="field"><span>Rotate °</span><input type="number" id="propRotation" min="-360" max="360" step="1" /></label>
+            </div>
+            <div id="propDynamic"></div>
+            <div class="row-gap wrap mt-sm">
+              <button class="btn btn-xs btn-ghost" id="propCenterBtn">Center</button>
+              <button class="btn btn-xs btn-ghost" id="propFullBtn">Fill Canvas</button>
+              <button class="btn btn-xs btn-danger-ghost" id="propDeleteBtn">Delete</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- CENTER STAGE -->
+      <main class="stage-center">
+        <div class="stage-frame">
+          <div class="canvas-wrap" id="canvasWrap">
+            <canvas id="stageCanvas" width="1280" height="720"></canvas>
+            <div class="stage-badge" id="stageBadge">PREVIEW</div>
+            <div class="stage-tip">Click to select • Drag to move • Corner to resize</div>
+          </div>
+        </div>
+
+        <div class="transport-bar">
+          <div class="control-group">
+            <button class="btn btn-sm" id="toggleCamBtn">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+              <span id="toggleCamLabel">Start Camera</span>
+            </button>
+            <button class="btn btn-sm" id="toggleScreenBtn">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+              <span id="toggleScreenLabel">Share Screen</span>
+            </button>
+            <button class="btn btn-sm btn-ghost" id="toggleWidgetPreviewBtn">Widgets: On</button>
+          </div>
+          <div class="control-group">
+            <span class="mini-stat" id="qualityText">Auto (720p30)</span>
+            <span class="mini-stat" id="bitrateText">0 kbps</span>
+            <select id="streamModeSelect" class="select-xs" title="Stream Mode">
+              <option value="browser" selected>Web Studio</option>
+              <option value="obs">OBS Relay</option>
+            </select>
+            <select id="qualityModeSelect" class="select-xs" title="Quality">
+              <option value="auto" selected>Auto</option>
+              <option value="1080p30">1080p30</option>
+              <option value="720p30">720p30</option>
+              <option value="540p30">540p30</option>
+              <option value="480p30">480p30</option>
+              <option value="360p24">360p24</option>
+            </select>
+          </div>
+        </div>
+      </main>
+
+      <!-- RIGHT RAIL: SCENES & ACTIVE DESTINATIONS -->
+      <aside class="right-rail">
+        <div class="rail-section">
+          <div class="pane-head">
+            <h3>Scenes</h3>
+            <div class="row-gap">
+              <button class="btn btn-xs btn-primary" id="addSceneBtn">+ New</button>
+              <button class="btn btn-xs btn-ghost" id="dupSceneBtn" title="Duplicate active scene">Dup</button>
+            </div>
+          </div>
+          <div class="scroll-list" id="scenesList"></div>
+        </div>
+
+        <div class="rail-section">
+          <div class="pane-head">
+            <h3>Outputs</h3>
+            <button class="btn btn-xs btn-ghost" data-goto="destinations">Edit</button>
+          </div>
+          <div class="scroll-list" id="quickDestinations"></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- VIEW: PLUGINS, WIDGETS & BACKUP -->
+  <section class="view" id="tab-obs">
+    <div class="page-wrap">
       <div class="two-col">
         <div class="card">
-          <h2>Full Studio Backup &amp; OBS Scene Collection</h2>
-          <p class="muted">Export or import <strong>everything</strong> (scenes, sources, positions, overlays, OBS plugins, widgets, audio settings, and optionally RTMP keys).</p>
-
+          <h2>Backup &amp; Scene Collection</h2>
+          <p class="muted">Export or import all scenes, sources, layouts, plugins, themes, and optionally RTMP keys.</p>
           <label class="checkbox-row">
             <input type="checkbox" id="backupIncludeKeys" />
-            <span>Include RTMP stream keys inside Full Backup JSON (keep file private!)</span>
+            <span>Include stream keys in backup JSON (keep private)</span>
           </label>
-
           <div class="btn-grid">
-            <button class="btn btn-primary" id="exportFullBackupBtn">Export Full Backup (.json)</button>
+            <button class="btn btn-primary" id="exportFullBackupBtn">Export Full Backup</button>
             <label class="btn btn-ghost file-btn">
-              Import Full Backup (.json)
+              Import Full Backup
               <input type="file" id="importFullBackupInput" accept="application/json,.json" hidden />
             </label>
-            <button class="btn btn-ghost" id="exportObsCollectionBtn">Export for OBS Studio (.json)</button>
+            <button class="btn btn-ghost" id="exportObsCollectionBtn">Export OBS Collection</button>
             <label class="btn btn-ghost file-btn">
-              Import OBS Scene Collection (.json)
+              Import OBS Collection
               <input type="file" id="importObsCollectionInput" accept="application/json,.json" hidden />
             </label>
-            <button class="btn btn-ghost" id="exportPluginsOnlyBtn">Export Plugins / Widgets Only</button>
+            <button class="btn btn-ghost" id="exportPluginsOnlyBtn">Export Plugins Only</button>
             <label class="btn btn-ghost file-btn">
-              Import Plugins / Widgets Only
+              Import Plugins Only
               <input type="file" id="importPluginsOnlyInput" accept="application/json,.json" hidden />
             </label>
           </div>
           <div class="divider"></div>
-          <div class="row-gap wrap">
+          <div class="row-gap wrap space-between">
             <label class="checkbox-row" style="margin:0;">
               <input type="checkbox" id="importMergeMode" checked />
-              <span>Merge on import (uncheck to replace existing)</span>
+              <span>Merge on import</span>
             </label>
-            <button class="btn btn-xs btn-danger-ghost" id="resetAllDataBtn">Reset Studio Data</button>
+            <button class="btn btn-xs btn-danger-ghost" id="resetAllDataBtn">Reset Studio</button>
           </div>
-          <p class="muted small" id="backupStatusMsg">Ready. All imports are validated locally before applying.</p>
+          <p class="muted small" id="backupStatusMsg">Ready.</p>
         </div>
 
         <div class="card">
-          <h2>OBS → VPS Relay &amp; Overlay Widget URL</h2>
-          <p class="muted">Stream from desktop OBS into your VPS so the VPS fans out using <code>-c copy</code> (near-zero CPU).</p>
-          <label class="field">
-            <span>OBS Server (RTMP)</span>
-            <input type="text" id="obsServerField" readonly value="Connect VPS first..." />
-          </label>
-          <label class="field">
-            <span>OBS Stream Key</span>
-            <input type="text" id="obsKeyField" readonly value="Connect VPS first..." />
-          </label>
+          <h2>OBS Relay &amp; Overlay Widget</h2>
+          <p class="muted">Optional direct OBS ingest (uses <code>-c copy</code> on the VPS).</p>
+          <label class="field"><span>OBS Server (RTMP)</span><input type="text" id="obsServerField" readonly value="Connect VPS first..." /></label>
+          <label class="field"><span>OBS Stream Key</span><input type="text" id="obsKeyField" readonly value="Connect VPS first..." /></label>
           <div class="row-gap wrap">
             <button class="btn btn-sm btn-ghost" id="copyObsServerBtn">Copy Server</button>
             <button class="btn btn-sm btn-ghost" id="copyObsKeyBtn">Copy Key</button>
           </div>
-
           <div class="divider"></div>
-          <h3>RelayCast Browser Source Widget</h3>
-          <label class="field">
-            <span>Transparent Overlay Widget URL (1280×720)</span>
-            <input type="text" id="widgetUrlField" readonly />
-          </label>
+          <label class="field"><span>Overlay Widget URL (1280×720)</span><input type="text" id="widgetUrlField" readonly /></label>
           <div class="row-gap wrap">
             <button class="btn btn-sm btn-primary" id="copyWidgetUrlBtn">Copy Widget URL</button>
-            <a class="btn btn-sm btn-ghost" id="openWidgetLink" href="widget.html" target="_blank" rel="noopener noreferrer">Preview Widget</a>
-            <button class="btn btn-sm btn-ghost" id="syncWidgetBtn">Push Live Update</button>
+            <a class="btn btn-sm btn-ghost" id="openWidgetLink" href="widget.html" target="_blank" rel="noopener noreferrer">Preview</a>
+            <button class="btn btn-sm btn-ghost" id="syncWidgetBtn">Push Update</button>
           </div>
         </div>
       </div>
@@ -278,146 +434,110 @@
       <div class="card">
         <div class="card-head">
           <div>
-            <h2>OBS Plugins &amp; Browser Widgets Manager</h2>
-            <p class="muted">Add, edit, organize, and import/export browser sources, Streamlabs/StreamElements alerts, chat boxes, timers, custom CSS, or OBS plugin presets.</p>
+            <h2>Plugins &amp; Browser Widgets</h2>
+            <p class="muted">Save alerts, chat overlays, timers, custom CSS, or OBS plugin presets.</p>
           </div>
-          <input type="text" id="pluginSearchInput" placeholder="Search plugins/widgets..." />
+          <input type="text" id="pluginSearchInput" placeholder="Search..." />
         </div>
-
         <form id="pluginForm" class="dest-form">
           <input type="hidden" id="pluginEditId" />
-          <label class="field">
-            <span>Name</span>
-            <input type="text" id="pluginName" placeholder="Streamlabs Alerts" required />
-          </label>
-          <label class="field">
-            <span>Type</span>
+          <label class="field"><span>Name</span><input type="text" id="pluginName" placeholder="Alerts Box" required /></label>
+          <label class="field"><span>Type</span>
             <select id="pluginType">
               <option value="browser_source">Browser Source</option>
-              <option value="alerts">Alerts Box</option>
-              <option value="chat">Chat Overlay</option>
-              <option value="timer">Timer / Counter</option>
+              <option value="alerts">Alerts</option>
+              <option value="chat">Chat Box</option>
+              <option value="timer">Timer</option>
               <option value="obs_plugin">OBS Plugin Config</option>
             </select>
           </label>
-          <label class="field">
-            <span>URL (https://)</span>
-            <input type="url" id="pluginUrl" placeholder="https://..." />
-          </label>
+          <label class="field"><span>URL (https://)</span><input type="url" id="pluginUrl" placeholder="https://..." /></label>
           <div class="grid-2">
             <label class="field"><span>Width</span><input type="number" id="pluginW" value="480" min="50" /></label>
             <label class="field"><span>Height</span><input type="number" id="pluginH" value="270" min="50" /></label>
           </div>
-          <label class="field">
-            <span>Custom CSS / Plugin Notes</span>
-            <input type="text" id="pluginCss" placeholder="body { background: transparent; }" />
-          </label>
+          <label class="field"><span>Custom CSS / Notes</span><input type="text" id="pluginCss" placeholder="body { background: transparent; }" /></label>
           <div class="row-gap">
-            <button type="submit" class="btn btn-primary" id="pluginSubmitBtn">Save Plugin</button>
+            <button type="submit" class="btn btn-primary" id="pluginSubmitBtn">Save</button>
             <button type="button" class="btn btn-ghost hidden" id="pluginCancelEditBtn">Cancel</button>
           </div>
         </form>
-
         <div id="customWidgetsList" class="dest-list"></div>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <!-- TAB: DESTINATIONS -->
-    <section class="panel" id="tab-destinations">
+  <!-- VIEW: DESTINATIONS -->
+  <section class="view" id="tab-destinations">
+    <div class="page-wrap">
       <div class="card">
         <div class="card-head">
           <div>
-            <h2>RTMP / RTMPS Destinations</h2>
-            <p class="muted">Saved locally in your browser only — never stored on the VPS disk.</p>
+            <h2>Streaming Platforms</h2>
+            <p class="muted">RTMP / RTMPS keys are stored locally in your browser only.</p>
           </div>
           <div class="row-gap">
-            <button class="btn btn-sm btn-ghost" id="exportBtn">Export Keys JSON</button>
+            <button class="btn btn-sm btn-ghost" id="exportBtn">Export Keys</button>
             <label class="btn btn-sm btn-ghost file-btn">
-              Import Keys JSON
+              Import Keys
               <input type="file" id="importInput" accept="application/json,.json" hidden />
             </label>
           </div>
         </div>
-
         <form id="addDestForm" class="dest-form">
-          <label class="field">
-            <span>Platform Preset</span>
+          <label class="field"><span>Platform</span>
             <select id="destPreset">
               <option value="youtube">YouTube Live</option>
               <option value="facebook">Facebook Live</option>
               <option value="twitch">Twitch</option>
               <option value="kick">Kick</option>
-              <option value="tiktok">TikTok Live (if RTMP enabled)</option>
+              <option value="tiktok">TikTok Live</option>
               <option value="custom">Custom RTMP / RTMPS</option>
             </select>
           </label>
-          <label class="field">
-            <span>Display Name</span>
-            <input type="text" id="destName" placeholder="My YouTube Channel" required />
-          </label>
-          <label class="field">
-            <span>RTMP / RTMPS Server URL</span>
-            <input type="text" id="destServer" value="rtmp://a.rtmp.youtube.com/live2" required />
-          </label>
-          <label class="field">
-            <span>Stream Key</span>
-            <input type="password" id="destKey" placeholder="Paste stream key" required />
-          </label>
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary">Save Destination</button>
-          </div>
+          <label class="field"><span>Name</span><input type="text" id="destName" placeholder="My Channel" required /></label>
+          <label class="field"><span>Server URL</span><input type="text" id="destServer" value="rtmp://a.rtmp.youtube.com/live2" required /></label>
+          <label class="field"><span>Stream Key</span><input type="password" id="destKey" placeholder="Paste stream key" required /></label>
+          <div class="form-actions"><button type="submit" class="btn btn-primary">Add Platform</button></div>
         </form>
-
         <div id="destinationsList" class="dest-list"></div>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <!-- TAB: VPS CONNECT -->
-    <section class="panel" id="tab-vps">
+  <!-- VIEW: VPS CONNECT -->
+  <section class="view" id="tab-vps">
+    <div class="page-wrap">
       <div class="two-col">
         <div class="card">
           <h2>Connect Your VPS</h2>
           <p class="muted">Run the setup command on any Linux VPS (ARM or x86), then paste the HTTPS URL and Pairing Code shown in your terminal.</p>
-
           <form id="pairForm" class="stack">
-            <label class="field">
-              <span>VPS HTTPS URL</span>
-              <input type="url" id="vpsUrlInput" placeholder="https://xxxx-xxxx.trycloudflare.com" required />
-            </label>
-            <label class="field">
-              <span>Pairing Code</span>
-              <input type="text" id="vpsCodeInput" placeholder="RC-XXXX-XXXX-XXXX" required />
-            </label>
+            <label class="field"><span>VPS HTTPS URL</span><input type="url" id="vpsUrlInput" placeholder="https://xxxx-xxxx.trycloudflare.com" required /></label>
+            <label class="field"><span>Pairing Code</span><input type="text" id="vpsCodeInput" placeholder="RC-XXXX-XXXX-XXXX" required /></label>
             <div class="row-gap">
               <button type="submit" class="btn btn-primary">Connect &amp; Pair</button>
               <button type="button" class="btn btn-ghost" id="disconnectVpsBtn">Disconnect</button>
             </div>
           </form>
-
-          <div class="vps-meta" id="vpsMetaBox">
-            <p class="muted">Not connected yet.</p>
-          </div>
+          <div class="vps-meta" id="vpsMetaBox"><p class="muted">Not connected yet.</p></div>
         </div>
-
         <div class="card">
-          <h2>One-Command VPS Setup</h2>
+          <h2>One-Command Setup</h2>
           <p class="muted">SSH into your VPS and run:</p>
           <pre class="code-box" id="vpsInstallCmd">git clone https://github.com/Prekarshamaxx123/relaycast-multistream-studio.git relaycast
 cd relaycast/vps
 ALLOWED_ORIGINS=https://prekarshamaxx123.github.io bash install.sh</pre>
           <button class="btn btn-sm btn-ghost" id="copyInstallBtn">Copy Command</button>
-
           <div class="divider"></div>
-          <h3>Adaptive Quality &amp; Security</h3>
           <ul class="bullet-list">
-            <li><strong>Auto mode</strong> starts at <strong>720p30 (~3.0 Mbps)</strong> — ideal for 4–5 Mbps home upload.</li>
-            <li>On congestion, it drops smoothly <strong>540p → 480p → 360p</strong> and recovers when stable.</li>
-            <li>One-time WebSocket tickets + 15-min IP lockout + SSRF/injection protection built in.</li>
+            <li>Auto quality adjusts smoothly between <strong>360p and 720p</strong> for stable uploads.</li>
+            <li>One-time WebSocket tickets and IP brute-force lockout protect your server.</li>
           </ul>
         </div>
       </div>
-    </section>
-  </main>
+    </div>
+  </section>
 
   <div id="mediaSink" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
