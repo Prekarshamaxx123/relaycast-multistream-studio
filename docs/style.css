@@ -1096,3 +1096,17 @@ input:focus, select:focus { border-color: var(--accent); }
 .stage-controls .select-xs { padding: 3px 4px; font-size: 0.69rem; }
 .stage-controls .mini-stat { font-size: 0.68rem; }
 #manualFailoverBtn.active-brb { background: #ef4444; border-color: #ef4444; color: #fff; }
+.btn-danger { background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 700; }
+.btn-danger:hover { background: #b91c1c; }
+.pro-subpane { display: flex; flex-direction: column; gap: 4px; }
+.pro-subpane.hidden { display: none; }
+.subtab-bar { display: flex; gap: 4px; margin-bottom: 8px; }
+.subtab-btn {
+  flex: 1; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--muted); font-size: 0.74rem; font-weight: 600; cursor: pointer;
+}
+.subtab-btn:hover { color: var(--text); border-color: #3d4d6e; }
+.subtab-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.canvas-wrap.draw-active { cursor: crosshair; outline: 2px dashed #f43f5e; }
+.canvas-wrap.portrait-mode { aspect-ratio: 9 / 16 !important; max-height: 100%; width: auto !important; margin: 0 auto; }
+.canvas-wrap.portrait-mode .stage-tip { display: none; }
