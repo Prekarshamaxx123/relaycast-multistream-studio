@@ -99,6 +99,7 @@
       html: 'text/html', htm: 'text/html', css: 'text/css',
       js: 'text/javascript', mjs: 'text/javascript', cjs: 'text/javascript',
       json: 'application/json', svg: 'image/svg+xml', png: 'image/png',
+      apng: 'image/apng', avif: 'image/avif', bmp: 'image/bmp', jfif: 'image/jpeg',
       jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
       ico: 'image/x-icon', woff: 'font/woff', woff2: 'font/woff2',
       ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav',
@@ -106,6 +107,14 @@
       txt: 'text/plain', xml: 'application/xml', wasm: 'application/wasm',
     };
     return map[ext] || 'application/octet-stream';
+  }
+
+  function safeEncodeDataUrl(mime, text) {
+    return `data:${mime};charset=utf-8,` + encodeURIComponent(text)
+      .replace(/'/g, '%27')
+      .replace(/"/g, '%22')
+      .replace(/\(/g, '%28')
+      .replace(/\)/g, '%29');
   }
 
   function rewriteCss(cssText, baseDir, fileMap, seenCss) {
@@ -239,6 +248,65 @@
           return _open.apply(this,arguments);
         };
       }
+      // Intercept dynamic JS img.src / new Image().src / video.src / audio.src / setAttribute('src', ...)
+      function __resolveAttr(v){
+        var hit=__lookup(v);
+        return hit ? hit.d : v;
+      }
+      [window.HTMLImageElement, window.HTMLMediaElement, window.HTMLSourceElement].forEach(function(Ctor){
+        if(!Ctor || !Ctor.prototype) return;
+        var desc=Object.getOwnPropertyDescriptor(Ctor.prototype,'src');
+        if(desc && desc.set){
+          Object.defineProperty(Ctor.prototype,'src',{
+            configurable:true,
+            enumerable:desc.enumerable,
+            get:desc.get,
+            set:function(v){ return desc.set.call(this, __resolveAttr(v)); }
+          });
+        }
+      });
+      var _origSetAttr=Element.prototype.setAttribute;
+      Element.prototype.setAttribute=function(name,val){
+        var ln=String(name||'').toLowerCase();
+        if(ln==='src' || ln==='poster' || ln==='href'){
+          var tag=String(this.tagName||'').toLowerCase();
+          if(tag==='img' || tag==='source' || tag==='video' || tag==='audio' || tag==='image' || tag==='use' || tag==='link'){
+            val=__resolveAttr(val);
+          }
+        }
+        return _origSetAttr.call(this, name, val);
+      };
+      // Intercept CSSStyleDeclaration.setProperty + MutationObserver for dynamic style.backgroundImage / url(...) swaps
+      function __rewriteStyleUrls(val){
+        if(typeof val!=='string' || val.indexOf('url(')<0) return val;
+        return val.replace(/url\\(\\s*(['"]?)([^'")]+)\\1\\s*\\)/gi, function(full,q,ref){
+          var hit=__lookup(ref);
+          return hit ? 'url("'+hit.d+'")' : full;
+        });
+      }
+      if(window.CSSStyleDeclaration && CSSStyleDeclaration.prototype && typeof CSSStyleDeclaration.prototype.setProperty==='function'){
+        var _origSetProp=CSSStyleDeclaration.prototype.setProperty;
+        CSSStyleDeclaration.prototype.setProperty=function(prop,val,prio){
+          return _origSetProp.call(this, prop, __rewriteStyleUrls(val), prio);
+        };
+      }
+      if(typeof MutationObserver==='function'){
+        var _mo=new MutationObserver(function(muts){
+          for(var i=0;i<muts.length;i++){
+            var el=muts[i].target;
+            if(!el || !el.getAttribute) continue;
+            var a=muts[i].attributeName;
+            if(a==='style'){
+              var cur=el.getAttribute('style')||'';
+              var next=__rewriteStyleUrls(cur);
+              if(next!==cur) _origSetAttr.call(el,'style',next);
+            }
+          }
+        });
+        document.addEventListener('DOMContentLoaded',function(){
+          if(document.documentElement) _mo.observe(document.documentElement,{attributes:true,attributeFilter:['style'],subtree:true});
+        });
+      }
     })();`;
   }
 
@@ -267,7 +335,7 @@
       let dataUrl = info.dataUrl || '';
       let text = typeof info.text === 'string' ? info.text : '';
       if (!dataUrl && text) {
-        dataUrl = `data:${mime};charset=utf-8,` + encodeURIComponent(text);
+        dataUrl = safeEncodeDataUrl(mime, text);
       } else if (!text && dataUrl && isText) {
         text = dataUrlToText(dataUrl);
       }
