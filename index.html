@@ -15,7 +15,7 @@
   <link rel="canonical" href="https://prekarshamaxx123.github.io/relaycast-multistream-studio/" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23fff'/%3E%3C/svg%3E" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=20261231l" />
+  <link rel="stylesheet" href="style.css?v=20261231m" />
 </head>
 <body>
   <!-- TOP NAVIGATION BAR -->
@@ -484,7 +484,7 @@
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
               <span id="toggleScreenLabel">Screen</span>
             </button>
-            <button class="btn btn-xs btn-ghost" id="toggleStudioModeBtn" title="OBS Studio Mode: separate Preview and Live Program screens">Studio Mode</button>
+            <button class="btn btn-xs btn-ghost" id="toggleStudioModeBtn" title="OBS Studio Mode: separate Preview and Live Program screens">Dual</button>
             <button class="btn btn-xs btn-ghost" id="toggleWidgetPreviewBtn">Widgets: On</button>
             <button class="btn btn-xs btn-ghost" id="toggleLayoutLockBtn" title="Lock layout to prevent accidental drag/resize while live">
               <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
@@ -495,7 +495,7 @@
           </div>
           <div class="control-group nowrap">
             <span class="mini-stat" id="qualityText">Auto (720p30)</span>
-            <span class="mini-stat" id="bitrateText">0 kbps</span>
+            <span class="mini-stat hidden" id="bitrateText">0 kbps</span>
             <select id="streamModeSelect" class="select-xs" title="Stream Mode">
               <option value="browser" selected>Web</option>
               <option value="obs">OBS</option>
@@ -508,6 +508,26 @@
               <option value="480p30">480p30</option>
               <option value="360p24">360p24</option>
             </select>
+          </div>
+        </div>
+
+        <!-- ALWAYS-VISIBLE LIVE MONITOR HUD -->
+        <div class="live-hud" id="liveHud">
+          <div class="hud-group">
+            <span class="hud-chip" id="hudLiveChip"><span class="dot"></span><strong id="hudLiveTime">00:00:00</strong></span>
+            <button class="hud-chip btn-hud" id="hudMicChip" title="Click to Mute/Unmute Mic">
+              <span class="dot"></span><span>MIC</span>
+              <span class="hud-meter"><i id="hudMicBar"></i></span>
+            </button>
+            <button class="hud-chip btn-hud" id="hudCamChip" title="Click to toggle Camera"><span class="dot"></span><span>CAM</span></button>
+            <button class="hud-chip btn-hud" id="hudScrChip" title="Click to toggle Screen"><span class="dot"></span><span>SCR</span></button>
+            <span class="hud-chip" id="hudSigChip" title="Upload signal speed"><span class="dot"></span><strong id="hudSigSpeed">0 kbps</strong></span>
+            <span class="hud-chip" id="hudVpsChip"><span class="dot"></span><span id="hudVpsText">VPS Off</span></span>
+          </div>
+          <div class="hud-group">
+            <div class="hud-scenes" id="hudScenesBar"></div>
+            <button class="hud-chip btn-hud" id="hudVidToggleBtn" title="Play/Pause videos in active scene">Video</button>
+            <button class="hud-chip btn-hud" id="hudChatBtn" title="Open Live Chat drawer">Chat</button>
           </div>
         </div>
       </main>
@@ -730,6 +750,6 @@ ALLOWED_ORIGINS=https://prekarshamaxx123.github.io bash install.sh</pre>
   <div id="mediaSink" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=20261231l"></script>
+  <script src="app.js?v=20261231m"></script>
 </body>
 </html>
