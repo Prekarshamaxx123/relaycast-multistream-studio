@@ -207,6 +207,59 @@ let transitionAlpha = 1;
 let transitionFromSceneId = null;
 let smoothMicLevel = 0;
 let micFreqData = null;
+let pickingChromaForSourceId = null; // Eyedropper mode: click canvas to sample exact BG color
+
+function drawRoundedRectPath(c, x, y, w, h, r) {
+  const rad = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+  c.beginPath();
+  c.moveTo(x + rad, y);
+  c.lineTo(x + w - rad, y);
+  c.quadraticCurveTo(x + w, y, x + w, y + rad);
+  c.lineTo(x + w, y + h - rad);
+  c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  c.lineTo(x + rad, y + h);
+  c.quadraticCurveTo(x, y + h, x, y + h - rad);
+  c.lineTo(x, y + rad);
+  c.quadraticCurveTo(x, y, x + rad, y);
+  c.closePath();
+}
+
+function applyShapeClip(c, x, y, w, h, shape = 'rect') {
+  if (shape === 'circle') {
+    const r = Math.min(w, h) / 2;
+    c.beginPath();
+    c.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
+    c.closePath();
+    c.clip();
+  } else if (shape === 'rounded') {
+    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.12);
+    c.clip();
+  } else if (shape === 'pill') {
+    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.28);
+    c.clip();
+  }
+}
+
+function strokeShapeOutline(c, x, y, w, h, shape = 'rect') {
+  if (shape === 'circle') {
+    const r = Math.min(w, h) / 2;
+    c.beginPath();
+    c.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
+    c.stroke();
+  } else if (shape === 'rounded') {
+    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.12);
+    c.stroke();
+  } else if (shape === 'pill') {
+    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.28);
+    c.stroke();
+  } else {
+    c.strokeRect(x, y, w, h);
+  }
+}
+
+function rgbToHex(r, g, b) {
+  return '#' + [r, g, b].map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0')).join('');
+}
 
 function sampleMicLevel() {
   if (!media.analyser || appState.audio.micMuted) {
@@ -255,59 +308,73 @@ function getChromaKeyedCanvas(video, keyHex = '#00ff00', similarity = 85, smooth
   return chromaCanvas;
 }
 
-function drawVoiceWaveBorder(x, y, w, h, accent, level, style) {
-  if (style === 'off') return;
-  const intensity = Math.max(0.08, level);
+function drawVoiceWaveBorder(x, y, w, h, accent, level, style, shape = 'rect') {
+  const SPEAK_GATE = 0.08;
+  // Wave ONLY when actually speaking above noise gate (zero idle animation!)
+  if (style === 'off' || level < SPEAK_GATE) return;
+  const intensity = Math.min(1, (level - SPEAK_GATE) / 0.72);
   ctx.save();
   if (style === 'bars') {
     const barCount = 18;
-    const bw = Math.max(4, Math.floor((w - 24) / barCount) - 3);
+    const bw = Math.max(4, Math.floor((w - 28) / barCount) - 3);
     const totalW = barCount * (bw + 3);
     const startX = x + (w - totalW) / 2;
-    const baseY = y + h - 8;
+    const baseY = y + h - 10;
     for (let i = 0; i < barCount; i++) {
-      const wave = Math.abs(Math.sin(tickerOffset * 0.08 + i * 0.65));
-      const bh = Math.max(3, Math.round((6 + wave * 34) * (0.25 + intensity * 1.15)));
+      const wave = Math.abs(Math.sin(tickerOffset * 0.11 + i * 0.65));
+      const bh = Math.max(4, Math.round((8 + wave * 36) * (0.3 + intensity * 1.1)));
       ctx.fillStyle = accent;
-      ctx.globalAlpha = 0.45 + intensity * 0.55;
+      ctx.globalAlpha = 0.55 + intensity * 0.45;
       ctx.fillRect(startX + i * (bw + 3), baseY - bh, bw, bh);
     }
   } else {
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 2.5 + intensity * 8;
+    ctx.lineWidth = 3 + intensity * 8;
     ctx.shadowColor = accent;
-    ctx.shadowBlur = 8 + intensity * 26;
-    ctx.globalAlpha = 0.5 + intensity * 0.5;
-    ctx.strokeRect(x, y, w, h);
-    if (style === 'ring' && level > 0.06) {
-      const expand = 4 + intensity * 12;
+    ctx.shadowBlur = 10 + intensity * 26;
+    ctx.globalAlpha = 0.55 + intensity * 0.45;
+    strokeShapeOutline(ctx, x, y, w, h, shape);
+    if (style === 'ring') {
+      const expand = 5 + intensity * 14;
       ctx.shadowBlur = 0;
       ctx.lineWidth = 2;
-      ctx.globalAlpha = (1 - intensity * 0.35) * 0.45;
-      ctx.strokeRect(x - expand, y - expand, w + expand * 2, h + expand * 2);
+      ctx.globalAlpha = (1 - intensity * 0.3) * 0.55;
+      strokeShapeOutline(ctx, x - expand, y - expand, w + expand * 2, h + expand * 2, shape);
     }
   }
   ctx.restore();
 }
 
 function drawAvatarFallback(s, p, level) {
+  const SPEAK_GATE = 0.08;
+  const isSpeaking = level >= SPEAK_GATE;
+  const intensity = isSpeaking ? Math.min(1, (level - SPEAK_GATE) / 0.72) : 0;
   const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
   const accent = p.borderColor || '#6366f1';
-  const radius = Math.max(24, Math.min(s.w, s.h) * 0.28);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+  const shape = p.shape || 'rounded';
+  const radius = Math.max(24, Math.min(s.w, s.h) * 0.29);
+
+  // Clean dark card clipped to selected shape
+  ctx.save();
+  applyShapeClip(ctx, s.x, s.y, s.w, s.h, shape);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
   ctx.fillRect(s.x, s.y, s.w, s.h);
+  ctx.restore();
+
+  // Voice wave rings ONLY while actively speaking
   const style = p.waveStyle || 'ring';
-  if (style !== 'off') {
+  if (style !== 'off' && isSpeaking) {
     for (let ring = 0; ring < 2; ring++) {
-      const pulse = Math.sin(tickerOffset * 0.07 + ring * 1.8) * 0.5 + 0.5;
-      const rr = radius + 8 + ring * 12 + level * (26 + ring * 14) + pulse * 4;
+      const rr = radius + 8 + ring * 13 + intensity * (24 + ring * 14);
       ctx.save();
       ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2);
-      ctx.strokeStyle = accent; ctx.lineWidth = 2 + level * 4;
-      ctx.globalAlpha = Math.max(0.12, (0.28 + level * 0.6) - ring * 0.14);
+      ctx.strokeStyle = accent; ctx.lineWidth = 2 + intensity * 4;
+      ctx.globalAlpha = Math.max(0.15, (0.75 * intensity) - ring * 0.22);
       ctx.stroke(); ctx.restore();
     }
   }
+
+  // Circular profile logo
   ctx.save();
   ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.clip();
   const avImg = p.avatarSrc ? getImage(p.avatarSrc) : null;
@@ -317,22 +384,27 @@ function drawAvatarFallback(s, p, level) {
     ctx.fillStyle = accent;
     ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
     ctx.fillStyle = '#ffffff';
-    ctx.font = `700 ${Math.round(radius * 0.72)}px Inter, system-ui, sans-serif`;
+    ctx.font = `700 ${Math.round(radius * 0.7)}px Inter, system-ui, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText((p.avatarText || 'RC').trim().slice(0, 3).toUpperCase(), cx, cy + 1);
   }
   ctx.restore();
+
   ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.strokeStyle = level > 0.06 ? accent : 'rgba(255,255,255,0.35)';
-  ctx.lineWidth = 3; ctx.stroke();
-  if (style === 'bars' || level > 0.05) {
-    drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, style === 'bars' ? 'bars' : 'pulse');
+  ctx.strokeStyle = isSpeaking ? accent : 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = isSpeaking ? 3.5 : 2;
+  ctx.stroke();
+
+  if (style === 'bars' && isSpeaking) {
+    drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, 'bars', shape);
   }
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '500 13px Inter, system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(level > 0.06 ? 'Speaking...' : s.name, cx, Math.min(s.y + s.h - 14, cy + radius + 24));
-  ctx.textAlign = 'left';
+  if (shape !== 'circle') {
+    ctx.fillStyle = isSpeaking ? accent : '#94a3b8';
+    ctx.font = '500 13px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(isSpeaking ? 'Speaking' : s.name, cx, Math.min(s.y + s.h - 14, cy + radius + 24));
+    ctx.textAlign = 'left';
+  }
 }
 
 function saveState() {
@@ -988,19 +1060,24 @@ function renderSource(s, isExportFrame) {
   } else if (s.type === 'camera') {
     const level = sampleMicLevel();
     const accent = p.borderColor || '#6366f1';
+    const shape = p.shape || 'rounded';
     if (media.camStream && media.camVideo.readyState >= 2) {
+      ctx.save();
+      applyShapeClip(ctx, s.x, s.y, s.w, s.h, shape);
       if (p.chromaEnabled) {
         const keyed = getChromaKeyedCanvas(media.camVideo, p.chromaColor || '#00ff00', p.chromaSimilarity ?? 85, p.chromaSmoothness ?? 24);
         ctx.drawImage(keyed, s.x, s.y, s.w, s.h);
       } else {
         drawCover(media.camVideo, s.x, s.y, s.w, s.h);
       }
-      if (p.waveStyle && p.waveStyle !== 'off') {
-        drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, p.waveStyle);
-      } else if (p.borderWidth > 0) {
+      ctx.restore();
+      if (p.borderWidth > 0) {
         ctx.strokeStyle = accent;
         ctx.lineWidth = p.borderWidth;
-        ctx.strokeRect(s.x, s.y, s.w, s.h);
+        strokeShapeOutline(ctx, s.x, s.y, s.w, s.h, shape);
+      }
+      if (p.waveStyle && p.waveStyle !== 'off') {
+        drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, p.waveStyle, shape);
       }
     } else {
       drawAvatarFallback(s, p, level);
@@ -1095,7 +1172,15 @@ function renderSource(s, isExportFrame) {
   } else if (s.type === 'image') {
     const img = getImage(p.src);
     if (img && img.complete && img.naturalWidth > 0) {
-      ctx.drawImage(img, s.x, s.y, s.w, s.h);
+      ctx.save();
+      applyShapeClip(ctx, s.x, s.y, s.w, s.h, p.shape || 'rect');
+      if (p.chromaEnabled) {
+        const keyed = getChromaKeyedCanvas(img, p.chromaColor || '#00ff00', p.chromaSimilarity ?? 85, p.chromaSmoothness ?? 24);
+        ctx.drawImage(keyed, s.x, s.y, s.w, s.h);
+      } else {
+        ctx.drawImage(img, s.x, s.y, s.w, s.h);
+      }
+      ctx.restore();
     } else if (!isExportFrame) {
       ctx.fillStyle = 'rgba(30,41,59,0.6)';
       ctx.fillRect(s.x, s.y, s.w, s.h);
@@ -1375,6 +1460,28 @@ function canvasCoords(ev) {
   return { x: ((ev.clientX - r.left) / r.width) * BASE_W, y: ((ev.clientY - r.top) / r.height) * BASE_H };
 }
 canvas.addEventListener('pointerdown', (ev) => {
+  // Eyedropper mode: sample exact pixel color directly from preview canvas!
+  if (pickingChromaForSourceId) {
+    const targetSrc = activeScene()?.sources.find((x) => x.id === pickingChromaForSourceId);
+    const pt = canvasCoords(ev);
+    const px = Math.max(0, Math.min(canvas.width - 1, Math.round((pt.x / BASE_W) * canvas.width)));
+    const py = Math.max(0, Math.min(canvas.height - 1, Math.round((pt.y / BASE_H) * canvas.height)));
+    try {
+      const rgba = ctx.getImageData(px, py, 1, 1).data;
+      const hex = rgbToHex(rgba[0], rgba[1], rgba[2]);
+      if (targetSrc) {
+        targetSrc.props = { ...(targetSrc.props || {}), chromaEnabled: true, chromaColor: hex };
+        saveState();
+        renderInspector();
+        showToast(`Picked ${hex} — background removed!`, 'ok');
+      }
+    } catch (err) {
+      showToast('Could not sample pixel (CORS-protected image).', 'warn');
+    }
+    pickingChromaForSourceId = null;
+    canvas.style.cursor = '';
+    return;
+  }
   if (live.active || appState.layoutLocked || previewFailover) {
     if (appState.layoutLocked) showToast('Layout is locked. Click "Layout Locked" to unlock.', 'warn');
     return;
@@ -1906,9 +2013,19 @@ function renderInspector() {
   } else if (s.type === 'camera') {
     addField('Accent / Wave Color', `<input type="color" value="${escapeHtml(p.borderColor || '#6366f1')}" />`).addEventListener('input', (e) => { p.borderColor = e.target.value; saveState(); });
     addField('Border Width', `<input type="number" min="0" max="20" value="${Number(p.borderWidth) || 0}" />`).addEventListener('input', (e) => { p.borderWidth = Number(e.target.value); saveState(); });
+    const shWrap = document.createElement('label');
+    shWrap.className = 'field';
+    shWrap.innerHTML = `<span>Frame Shape</span><select>
+      <option value="rounded" ${(p.shape || 'rounded') === 'rounded' ? 'selected' : ''}>Rounded</option>
+      <option value="circle" ${p.shape === 'circle' ? 'selected' : ''}>Circle</option>
+      <option value="pill" ${p.shape === 'pill' ? 'selected' : ''}>Soft Pill</option>
+      <option value="rect" ${p.shape === 'rect' ? 'selected' : ''}>Rectangle</option>
+    </select>`;
+    shWrap.querySelector('select').addEventListener('change', (e) => { p.shape = e.target.value; saveState(); });
+    dyn.appendChild(shWrap);
     const wWrap = document.createElement('label');
     wWrap.className = 'field';
-    wWrap.innerHTML = `<span>Voice Wave Style</span><select>
+    wWrap.innerHTML = `<span>Voice Wave (Speaks Only)</span><select>
       <option value="ring" ${(p.waveStyle || 'ring') === 'ring' ? 'selected' : ''}>Glowing Ring Wave</option>
       <option value="bars" ${p.waveStyle === 'bars' ? 'selected' : ''}>Equalizer Bars</option>
       <option value="pulse" ${p.waveStyle === 'pulse' ? 'selected' : ''}>Pulse Border</option>
@@ -1934,6 +2051,16 @@ function renderInspector() {
     ck.innerHTML = `<input type="checkbox" ${p.chromaEnabled ? 'checked' : ''} /><span>Green Screen (Remove BG)</span>`;
     ck.querySelector('input').addEventListener('change', (e) => { p.chromaEnabled = e.target.checked; saveState(); });
     dyn.appendChild(ck);
+    const pickBtn = document.createElement('button');
+    pickBtn.type = 'button';
+    pickBtn.className = 'btn btn-xs btn-primary full';
+    pickBtn.textContent = 'Pick Color from Preview';
+    pickBtn.addEventListener('click', () => {
+      pickingChromaForSourceId = s.id;
+      canvas.style.cursor = 'crosshair';
+      showToast('Click the background color on the preview canvas!', 'info');
+    });
+    dyn.appendChild(pickBtn);
     addField('Key Color (Green/Blue)', `<input type="color" value="${escapeHtml(p.chromaColor || '#00ff00')}" />`).addEventListener('input', (e) => { p.chromaColor = e.target.value; saveState(); });
     addField('Similarity (10-180)', `<input type="number" min="10" max="180" value="${Number(p.chromaSimilarity ?? 85)}" />`).addEventListener('input', (e) => { p.chromaSimilarity = Number(e.target.value); saveState(); });
     addField('Smoothness (1-80)', `<input type="number" min="1" max="80" value="${Number(p.chromaSmoothness ?? 24)}" />`).addEventListener('input', (e) => { p.chromaSmoothness = Number(e.target.value); saveState(); });
@@ -1982,6 +2109,16 @@ function renderInspector() {
     ck.innerHTML = `<input type="checkbox" ${p.chromaEnabled ? 'checked' : ''} /><span>Green Screen (Remove BG)</span>`;
     ck.querySelector('input').addEventListener('change', (e) => { p.chromaEnabled = e.target.checked; saveState(); });
     dyn.appendChild(ck);
+    const vPickBtn = document.createElement('button');
+    vPickBtn.type = 'button';
+    vPickBtn.className = 'btn btn-xs btn-primary full';
+    vPickBtn.textContent = 'Pick Color from Preview';
+    vPickBtn.addEventListener('click', () => {
+      pickingChromaForSourceId = s.id;
+      canvas.style.cursor = 'crosshair';
+      showToast('Click the background color on the preview canvas!', 'info');
+    });
+    dyn.appendChild(vPickBtn);
     addField('Key Color (Green/Blue)', `<input type="color" value="${escapeHtml(p.chromaColor || '#00ff00')}" />`).addEventListener('input', (e) => { p.chromaColor = e.target.value; saveState(); });
     addField('Similarity (10-180)', `<input type="number" min="10" max="180" value="${Number(p.chromaSimilarity ?? 85)}" />`).addEventListener('input', (e) => { p.chromaSimilarity = Number(e.target.value); saveState(); });
     addField('Smoothness (1-80)', `<input type="number" min="1" max="80" value="${Number(p.chromaSmoothness ?? 24)}" />`).addEventListener('input', (e) => { p.chromaSmoothness = Number(e.target.value); saveState(); });
@@ -2003,6 +2140,33 @@ function renderInspector() {
     addField('Image URL', `<input type="url" value="${escapeHtml((p.src || '').startsWith('data:') ? '' : (p.src || ''))}" placeholder="https://.../logo.png" />`).addEventListener('change', (e) => {
       if (!e.target.value || isSafeHttpUrl(e.target.value)) { p.src = e.target.value; saveState(); }
     });
+    const shWrap = document.createElement('label');
+    shWrap.className = 'field';
+    shWrap.innerHTML = `<span>Shape</span><select>
+      <option value="rect" ${(p.shape || 'rect') === 'rect' ? 'selected' : ''}>Rectangle</option>
+      <option value="rounded" ${p.shape === 'rounded' ? 'selected' : ''}>Rounded</option>
+      <option value="circle" ${p.shape === 'circle' ? 'selected' : ''}>Circle</option>
+      <option value="pill" ${p.shape === 'pill' ? 'selected' : ''}>Soft Pill</option>
+    </select>`;
+    shWrap.querySelector('select').addEventListener('change', (e) => { p.shape = e.target.value; saveState(); });
+    dyn.appendChild(shWrap);
+    const ck = document.createElement('label');
+    ck.className = 'checkbox-row mt-sm';
+    ck.innerHTML = `<input type="checkbox" ${p.chromaEnabled ? 'checked' : ''} /><span>Remove BG Color (Chroma)</span>`;
+    ck.querySelector('input').addEventListener('change', (e) => { p.chromaEnabled = e.target.checked; saveState(); });
+    dyn.appendChild(ck);
+    const pickBtn = document.createElement('button');
+    pickBtn.type = 'button';
+    pickBtn.className = 'btn btn-xs btn-primary full';
+    pickBtn.textContent = 'Pick Color from Preview';
+    pickBtn.addEventListener('click', () => {
+      pickingChromaForSourceId = s.id;
+      canvas.style.cursor = 'crosshair';
+      showToast('Click the background color on the preview canvas!', 'info');
+    });
+    dyn.appendChild(pickBtn);
+    addField('Key Color', `<input type="color" value="${escapeHtml(p.chromaColor || '#00ff00')}" />`).addEventListener('input', (e) => { p.chromaColor = e.target.value; saveState(); });
+    addField('Similarity (10-180)', `<input type="number" min="10" max="180" value="${Number(p.chromaSimilarity ?? 85)}" />`).addEventListener('input', (e) => { p.chromaSimilarity = Number(e.target.value); saveState(); });
   } else if (s.type === 'lowerthird') {
     addField('Title', `<input type="text" value="${escapeHtml(p.title || '')}" />`).addEventListener('input', (e) => { p.title = e.target.value; saveState(); pushWidgetUpdate(); });
     addField('Subtitle', `<input type="text" value="${escapeHtml(p.subtitle || '')}" />`).addEventListener('input', (e) => { p.subtitle = e.target.value; saveState(); pushWidgetUpdate(); });
