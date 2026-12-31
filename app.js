@@ -6512,7 +6512,7 @@ function renderDestinations() {
     const row = document.createElement('div'); row.className = 'dest-item';
     row.innerHTML = `
       <div class="dest-info"><input type="checkbox" ${d.enabled ? 'checked' : ''} data-toggle="${d.id}" /><div><div class="dest-name">${escapeHtml(d.name)}</div><div class="dest-sub">${escapeHtml(d.server)} • local key</div></div></div>
-      <div class="row-gap"><span class="status-tag ${st}">${st}</span><button class="btn btn-xs btn-danger-ghost" data-del="${d.id}">Delete</button></div>
+      <div class="row-gap"><span class="status-tag ${st}">${st}</span><button class="btn btn-xs btn-ghost" data-ren-dest="${d.id}">Rename</button><button class="btn btn-xs btn-danger-ghost" data-del="${d.id}">Delete</button></div>
     `;
     list.appendChild(row);
     const q = document.createElement('div'); q.className = 'dock-item';
@@ -6540,6 +6540,26 @@ function renderDestinations() {
   document.querySelectorAll('[data-toggle]').forEach((cb) => cb.addEventListener('change', (e) => {
     const t = appState.destinations.find((x) => x.id === e.target.dataset.toggle);
     if (t) { t.enabled = e.target.checked; saveState(); renderDestinations(); }
+  }));
+  document.querySelectorAll('[data-ren-dest]').forEach((btn) => btn.addEventListener('click', () => {
+    const t = appState.destinations.find((x) => x.id === btn.dataset.renDest);
+    if (!t) return;
+    const nameEl = btn.closest('.dest-item')?.querySelector('.dest-name');
+    if (!nameEl) return;
+    const input = document.createElement('input');
+    input.type = 'text'; input.value = t.name; input.autocomplete = 'off';
+    input.style.cssText = 'width:160px;padding:2px 6px;font-size:0.82rem;';
+    nameEl.replaceWith(input);
+    input.focus(); input.select();
+    const done = () => {
+      if (input.value.trim()) t.name = input.value.trim().slice(0, 60);
+      saveState(); renderDestinations();
+    };
+    input.addEventListener('blur', done);
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') input.blur();
+      if (ev.key === 'Escape') { input.value = t.name; input.blur(); }
+    });
   }));
   document.querySelectorAll('[data-del]').forEach((btn) => btn.addEventListener('click', (e) => {
     appState.destinations = appState.destinations.filter((x) => x.id !== e.target.dataset.del);
