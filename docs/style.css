@@ -1326,6 +1326,25 @@ input:focus, select:focus { border-color: var(--accent); }
   border: 0;
   background: transparent;
   transform-origin: top left;
+  transition: transform 0.14s ease-out, width 0.14s ease-out, height 0.14s ease-out;
+}
+.zoom-ctrl-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+.zoom-ctrl-row input[type="number"] {
+  width: 58px;
+  text-align: center;
+  padding: 3px 4px;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+.zoom-ctrl-row .btn-xs {
+  padding: 3px 7px;
+  font-size: 0.72rem;
+  font-weight: 700;
 }
 
 /* Home Page — VPS 24/7 & Permanent Tunnel Guide */
