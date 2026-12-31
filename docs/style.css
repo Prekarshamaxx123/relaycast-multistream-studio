@@ -699,6 +699,19 @@ code, pre {
 .tiny { font-size: 0.72rem; margin: 0; }
 
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; font-size: 0.78rem; color: var(--muted); }
+.field-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.field-val { color: var(--text); font-weight: 600; font-size: 0.74rem; font-variant-numeric: tabular-nums; }
+.field input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+.inspector-section {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+  margin: 10px 0 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
 input[type="text"],
