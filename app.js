@@ -8,8 +8,10 @@
 
 const STORAGE_KEY = 'relaycast_state_v2';
 const LEGACY_KEY = 'relaycast_state_v1';
-const BASE_W = 1280;
-const BASE_H = 720;
+let BASE_W = 1280;
+let BASE_H = 720;
+let drawModeOn = false;
+let drawingNow = false;
 
 const PRESETS = {
   youtube: 'rtmp://a.rtmp.youtube.com/live2',
@@ -169,6 +171,16 @@ function createDefaultState() {
     failover: { mode: 'animated', text: 'Reconnecting... Please wait', timeoutSec: 6, useAudio: true },
     transitionStyle: 'fade',
     autoRecordOnLive: false,
+    verticalMode: false,
+    stingerVideoId: '',
+    overlays: {
+      goal: { enabled: false, title: 'Follower Goal', current: 65, target: 100 },
+      poll: { enabled: false, question: 'What next?', optA: 'Gaming', optB: 'Coding', votesA: 12, votesB: 18 },
+      rotator: { enabled: false, intervalSec: 6, items: 'YouTube: @yourchannel\nTikTok: @yourchannel\nDiscord: discord.gg/relay' },
+      qr: { enabled: false, url: 'https://youtube.com', label: 'Scan to Follow', size: 112 },
+    },
+    meta: { title: '', category: '', tags: '' },
+    hotkeys: { panic: 'p', brb: 'b', mic: 'm', alert: 'a', goalPlus: 'g', replay: 'r', draw: 'd' },
     slotMedia: { intro: '', break: '', ending: '', failover: '' }, // IndexedDB media IDs per slot
     fx: { active: [], intensity: 60 },
     defaultLayoutOverrides: {}, // layoutId -> { cam: {...}, scr: {...} }
@@ -2288,6 +2300,15 @@ function renderSource(s, isExportFrame) {
   if (p.saturate != null && Number(p.saturate) !== 100) fl.push(`saturate(${Number(p.saturate)}%)`);
   if (p.blur != null && Number(p.blur) > 0) fl.push(`blur(${Number(p.blur)}px)`);
   if (fl.length) ctx.filter = fl.join(' ');
+  const ct = Math.max(0, Math.min(45, Number(p.cropTop) || 0)) / 100;
+  const cr = Math.max(0, Math.min(45, Number(p.cropRight) || 0)) / 100;
+  const cb = Math.max(0, Math.min(45, Number(p.cropBottom) || 0)) / 100;
+  const cl = Math.max(0, Math.min(45, Number(p.cropLeft) || 0)) / 100;
+  if (ct || cr || cb || cl) {
+    ctx.beginPath();
+    ctx.rect(s.x + s.w * cl, s.y + s.h * ct, Math.max(8, s.w * (1 - cl - cr)), Math.max(8, s.h * (1 - ct - cb)));
+    ctx.clip();
+  }
 
   if (s.type === 'color') {
     const rad = Math.max(0, Number(p.radius) || 0);
@@ -2711,6 +2732,30 @@ function renderStage() {
   if (activeAlertCard && Date.now() < activeAlertCard.until) {
     drawAlertPopupCard(ctx, activeAlertCard);
   }
+  // Draw Guest / Co-Host WebRTC PiP if connected
+  const guestVid = window.RelayCastPro?.getGuestVideo?.();
+  if (guestVid) {
+    const gw = Math.round(BASE_W * 0.24), gh = Math.round(gw * 9 / 16);
+    const gx = BASE_W - gw - 28, gy = 96;
+    ctx.save();
+    drawRoundedRectPath(ctx, gx, gy, gw, gh, 12); ctx.clip();
+    drawCover(guestVid, gx, gy, gw, gh);
+    ctx.restore();
+    ctx.save();
+    ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 2.5;
+    drawRoundedRectPath(ctx, gx, gy, gw, gh, 12); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(gx + 8, gy + gh - 26, 62, 20);
+    ctx.fillStyle = '#fff'; ctx.font = '700 11px Inter, system-ui, sans-serif'; ctx.fillText('GUEST', gx + 18, gy + gh - 12);
+    ctx.restore();
+  }
+  if (window.RelayCastOverlays) {
+    const ac = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#6366f1';
+    window.RelayCastOverlays.renderOverlays(ctx, BASE_W, BASE_H, appState, ac);
+  }
+  if (window.RelayCastPro) {
+    window.RelayCastPro.drawReplayIfActive(ctx, BASE_W, BASE_H);
+    window.RelayCastPro.drawStingerIfActive(ctx, BASE_W, BASE_H);
+  }
   renderLiveFx(ctx);
   ctx.restore();
 
@@ -3039,6 +3084,14 @@ function canvasCoords(ev) {
   return { x: ((ev.clientX - r.left) / r.width) * BASE_W, y: ((ev.clientY - r.top) / r.height) * BASE_H };
 }
 canvas.addEventListener('pointerdown', (ev) => {
+  if (drawModeOn && window.RelayCastOverlays) {
+    const pt = canvasCoords(ev);
+    drawingNow = true;
+    const col = $('drawColorInput')?.value || '#f43f5e';
+    const wid = Number($('drawWidthInput')?.value) || 5;
+    window.RelayCastOverlays.addStroke(col, wid, pt.x, pt.y);
+    return;
+  }
   // Eyedropper mode: sample exact pixel color directly from preview canvas!
   if (pickingChromaForSourceId) {
     const targetSrc = activeScene()?.sources.find((x) => x.id === pickingChromaForSourceId);
@@ -3095,6 +3148,11 @@ canvas.addEventListener('pointerdown', (ev) => {
   updateLiveHud();
 });
 canvas.addEventListener('pointermove', (ev) => {
+  if (drawingNow && drawModeOn && window.RelayCastOverlays) {
+    const pt = canvasCoords(ev);
+    window.RelayCastOverlays.extendStroke(pt.x, pt.y);
+    return;
+  }
   if (!dragState) return;
   const s = selectedSource();
   if (!s || s.id !== dragState.sourceId) return;
@@ -3118,6 +3176,7 @@ canvas.addEventListener('pointermove', (ev) => {
   syncInspectorCoords(s);
 });
 canvas.addEventListener('pointerup', () => {
+  if (drawingNow) { drawingNow = false; return; }
   if (!dragState) return;
   dragState = null;
   snapGuideX = false; snapGuideY = false;
@@ -3817,6 +3876,11 @@ function renderInspector() {
     addColor('Key Color', p.chromaColor || '#00ff00', (v) => { p.chromaColor = v; });
     addSlider('Similarity', Number(p.chromaSimilarity ?? 85), 10, 180, 1, '', (v) => { p.chromaSimilarity = v; });
     addSlider('Smoothness', Number(p.chromaSmoothness ?? 24), 1, 80, 1, '', (v) => { p.chromaSmoothness = v; });
+    addSection('Source Crop (%)');
+    addSlider('Crop Top', Number(p.cropTop) || 0, 0, 45, 1, '%', (v) => { p.cropTop = v; });
+    addSlider('Crop Bottom', Number(p.cropBottom) || 0, 0, 45, 1, '%', (v) => { p.cropBottom = v; });
+    addSlider('Crop Left', Number(p.cropLeft) || 0, 0, 45, 1, '%', (v) => { p.cropLeft = v; });
+    addSlider('Crop Right', Number(p.cropRight) || 0, 0, 45, 1, '%', (v) => { p.cropRight = v; });
   };
   const fontOptions = [
     ['Inter, system-ui, sans-serif', 'Inter / Modern Sans'],
@@ -5579,3 +5643,332 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
 }
+
+// === STREAMER PRO SUITE (16 Options) ===
+(function initProSuite() {
+  if (!appState.overlays) appState.overlays = createDefaultState().overlays;
+  if (!appState.meta) appState.meta = createDefaultState().meta;
+  if (!appState.hotkeys) appState.hotkeys = createDefaultState().hotkeys;
+
+  // Sub-tabs
+  document.querySelectorAll('#proSubtabs [data-pro-sub]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#proSubtabs .subtab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.pro-subpane').forEach((p) => p.classList.toggle('hidden', p.id !== `proSub-${btn.dataset.proSub}`));
+      if (btn.dataset.proSub === 'broadcast') refreshProBroadcastLists();
+      if (btn.dataset.proSub === 'prep') renderPreStreamChecklist();
+    });
+  });
+
+  // 1. Goal Bar
+  const g = appState.overlays.goal || (appState.overlays.goal = { enabled: false, title: 'Follower Goal', current: 65, target: 100 });
+  if ($('ovGoalEnabled')) {
+    $('ovGoalEnabled').checked = !!g.enabled;
+    $('ovGoalTitle').value = g.title || 'Follower Goal';
+    $('ovGoalCur').value = g.current ?? 65;
+    $('ovGoalTarget').value = g.target ?? 100;
+    const syncGoal = () => { $('ovGoalCur').value = g.current; saveState(); };
+    $('ovGoalEnabled').addEventListener('change', (e) => { g.enabled = e.target.checked; saveState(); });
+    $('ovGoalTitle').addEventListener('input', (e) => { g.title = e.target.value; saveState(); });
+    $('ovGoalCur').addEventListener('input', (e) => { g.current = Math.max(0, Number(e.target.value) || 0); saveState(); });
+    $('ovGoalTarget').addEventListener('input', (e) => { g.target = Math.max(1, Number(e.target.value) || 1); saveState(); });
+    $('ovGoalMinus').addEventListener('click', () => { g.current = Math.max(0, (g.current || 0) - 1); syncGoal(); });
+    $('ovGoalPlus1').addEventListener('click', () => { g.current = (g.current || 0) + 1; syncGoal(); showToast(`Goal: ${g.current}/${g.target}`, 'ok'); });
+    $('ovGoalPlus5').addEventListener('click', () => { g.current = (g.current || 0) + 5; syncGoal(); showToast(`Goal: ${g.current}/${g.target}`, 'ok'); });
+  }
+
+  // 2. Live Poll
+  const pl = appState.overlays.poll || (appState.overlays.poll = { enabled: false, question: 'What next?', optA: 'Gaming', optB: 'Coding', votesA: 12, votesB: 18 });
+  if ($('ovPollEnabled')) {
+    $('ovPollEnabled').checked = !!pl.enabled;
+    $('ovPollQ').value = pl.question || 'What next?';
+    $('ovPollA').value = pl.optA || 'Gaming';
+    $('ovPollB').value = pl.optB || 'Coding';
+    $('ovPollEnabled').addEventListener('change', (e) => { pl.enabled = e.target.checked; saveState(); });
+    $('ovPollQ').addEventListener('input', (e) => { pl.question = e.target.value; saveState(); });
+    $('ovPollA').addEventListener('input', (e) => { pl.optA = e.target.value; saveState(); });
+    $('ovPollB').addEventListener('input', (e) => { pl.optB = e.target.value; saveState(); });
+    $('ovPollVoteA').addEventListener('click', () => { pl.votesA = (pl.votesA || 0) + 1; saveState(); });
+    $('ovPollVoteB').addEventListener('click', () => { pl.votesB = (pl.votesB || 0) + 1; saveState(); });
+    $('ovPollReset').addEventListener('click', () => { pl.votesA = 0; pl.votesB = 0; saveState(); showToast('Poll reset.', 'info'); });
+  }
+
+  // 3. Social / Sponsor Rotator
+  const rt = appState.overlays.rotator || (appState.overlays.rotator = { enabled: false, intervalSec: 6, items: 'YouTube: @yourchannel\nTikTok: @yourchannel' });
+  if ($('ovRotEnabled')) {
+    $('ovRotEnabled').checked = !!rt.enabled;
+    $('ovRotItems').value = rt.items || '';
+    $('ovRotSec').value = rt.intervalSec || 6;
+    $('ovRotEnabled').addEventListener('change', (e) => { rt.enabled = e.target.checked; saveState(); });
+    $('ovRotItems').addEventListener('input', (e) => { rt.items = e.target.value; saveState(); });
+    $('ovRotSec').addEventListener('change', (e) => { rt.intervalSec = Math.max(3, Math.min(30, Number(e.target.value) || 6)); saveState(); });
+  }
+
+  // 4. Live Captions (Free STT — Sinhala / English / Tamil)
+  if ($('toggleCaptionsBtn') && window.RelayCastOverlays) {
+    $('toggleCaptionsBtn').addEventListener('click', () => {
+      if (window.RelayCastOverlays.isCaptionsActive()) {
+        window.RelayCastOverlays.stopCaptions();
+        $('toggleCaptionsBtn').textContent = 'Start';
+        showToast('Live captions stopped.', 'info');
+      } else {
+        try {
+          window.RelayCastOverlays.startCaptions($('captionLangSelect')?.value || 'en-US');
+          $('toggleCaptionsBtn').textContent = 'Stop';
+          showToast('Live captions ON! Speak into your mic.', 'ok');
+        } catch (err) {
+          showToast(err.message, 'warn');
+        }
+      }
+    });
+  }
+
+  // 5. Offline Scannable QR Code
+  const qr = appState.overlays.qr || (appState.overlays.qr = { enabled: false, url: 'https://youtube.com', label: 'Scan to Follow', size: 112 });
+  if ($('ovQrEnabled')) {
+    $('ovQrEnabled').checked = !!qr.enabled;
+    $('ovQrUrl').value = qr.url || '';
+    $('ovQrLabel').value = qr.label || '';
+    $('ovQrSize').value = qr.size || 112;
+    $('ovQrEnabled').addEventListener('change', (e) => { qr.enabled = e.target.checked; saveState(); });
+    $('ovQrUrl').addEventListener('input', (e) => { qr.url = e.target.value.trim(); saveState(); });
+    $('ovQrLabel').addEventListener('input', (e) => { qr.label = e.target.value; saveState(); });
+    $('ovQrSize').addEventListener('change', (e) => { qr.size = Math.max(84, Math.min(180, Number(e.target.value) || 112)); saveState(); });
+  }
+
+  // 6. Whiteboard Pen
+  if ($('toggleDrawModeBtn') && window.RelayCastOverlays) {
+    $('toggleDrawModeBtn').addEventListener('click', () => {
+      drawModeOn = !drawModeOn;
+      $('toggleDrawModeBtn').textContent = drawModeOn ? 'Draw: ON' : 'Draw: Off';
+      $('toggleDrawModeBtn').classList.toggle('btn-primary', drawModeOn);
+      $('canvasWrap')?.classList.toggle('draw-active', drawModeOn);
+      showToast(drawModeOn ? 'Draw Mode ON — draw right on the preview!' : 'Draw Mode OFF', 'info');
+    });
+    $('drawUndoBtn')?.addEventListener('click', () => window.RelayCastOverlays.undoStroke());
+    $('drawClearBtn')?.addEventListener('click', () => { window.RelayCastOverlays.clearStrokes(); showToast('Canvas drawings cleared.', 'info'); });
+  }
+
+  // 7. PANIC BUTTON (Mute ALL + Black/BRB)
+  if ($('panicBtn')) {
+    $('panicBtn').addEventListener('click', () => {
+      appState.audio.micMuted = true;
+      appState.audio.screenMuted = true;
+      if (media.bgmAudio) media.bgmAudio.pause();
+      previewFailover = true;
+      if (live.active && appState.vps.connected) {
+        vpsFetch('/api/failover/manual', { method: 'POST', body: JSON.stringify({ active: true, mode: 'black', text: 'Be Right Back' }) }).catch(() => {});
+      }
+      updateLiveHud();
+      showToast('PANIC ACTIVE: All audio muted & screen hidden!', 'warn');
+    });
+  }
+
+  // 8. Vertical 9:16 Mode Toggle (TikTok / YouTube Shorts / Reels)
+  function applyAspectMode(vertical) {
+    appState.verticalMode = !!vertical;
+    BASE_W = vertical ? 720 : 1280;
+    BASE_H = vertical ? 1280 : 720;
+    canvas.width = BASE_W;
+    canvas.height = BASE_H;
+    $('canvasWrap')?.classList.toggle('portrait-mode', !!vertical);
+    if ($('toggleVerticalBtn')) {
+      $('toggleVerticalBtn').textContent = vertical ? 'Switch to 16:9 Landscape (1280×720)' : 'Switch to 9:16 Portrait (720×1280)';
+    }
+    saveState();
+  }
+  if (appState.verticalMode) applyAspectMode(true);
+  $('toggleVerticalBtn')?.addEventListener('click', () => {
+    applyAspectMode(!appState.verticalMode);
+    showToast(appState.verticalMode ? 'Switched to Vertical 9:16 (TikTok / Shorts)!' : 'Switched to Landscape 16:9!', 'ok');
+  });
+
+  // 9. Multi-Cam Switcher + Stinger + Playlist lists
+  async function refreshProBroadcastLists() {
+    // Cameras
+    const camSel = $('camDeviceSelect');
+    if (camSel && navigator.mediaDevices?.enumerateDevices) {
+      try {
+        const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+        camSel.innerHTML = devs.length
+          ? devs.map((d, i) => `<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.label || `Camera ${i + 1}`)}</option>`).join('')
+          : '<option value="">Default Camera</option>';
+      } catch (_) {}
+    }
+    // Stinger videos
+    const stSel = $('stingerVideoSelect');
+    if (stSel) {
+      const items = (await listVideoEntries().catch(() => [])).filter((it) => it.kind === 'video');
+      stSel.innerHTML = ['<option value="">None (use Fade/Slide/Zoom)</option>']
+        .concat(items.map((it) => `<option value="${escapeHtml(it.id)}" ${it.id === appState.stingerVideoId ? 'selected' : ''}>${escapeHtml(it.name)}</option>`))
+        .join('');
+    }
+    // Playlist target scenes
+    const plSel = $('playlistTargetSelect');
+    if (plSel) {
+      plSel.innerHTML = appState.scenes.map((sc) => `<option value="${escapeHtml(sc.id)}">${escapeHtml(sc.name)}</option>`).join('');
+    }
+  }
+  $('refreshCamsBtn')?.addEventListener('click', refreshProBroadcastLists);
+  $('switchCamBtn')?.addEventListener('click', async () => {
+    const devId = $('camDeviceSelect')?.value;
+    if (!navigator.mediaDevices?.getUserMedia) return showToast('Camera API unavailable.', 'err');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: devId ? { deviceId: { exact: devId } } : true, audio: false });
+      if (media.camStream) media.camStream.getTracks().forEach((t) => t.stop());
+      media.camStream = stream;
+      media.camVideo.srcObject = stream;
+      media.camVideo.play().catch(() => {});
+      updateLiveHud();
+      showToast('Switched camera!', 'ok');
+    } catch (err) {
+      showToast(`Camera switch failed: ${err.message}`, 'err');
+    }
+  });
+  $('stingerVideoSelect')?.addEventListener('change', (e) => {
+    appState.stingerVideoId = e.target.value;
+    saveState();
+    showToast(e.target.value ? 'Stinger transition selected!' : 'Stinger cleared.', 'info');
+  });
+
+  // 10. Instant Replay Buffer (15s)
+  $('toggleReplayBufBtn')?.addEventListener('click', () => {
+    if (!window.RelayCastPro) return;
+    if (window.RelayCastPro.isReplayBufferOn()) {
+      window.RelayCastPro.stopReplayBuffer();
+      $('toggleReplayBufBtn').textContent = 'Start Buf';
+      showToast('Replay buffer stopped.', 'info');
+    } else {
+      try {
+        window.RelayCastPro.startReplayBuffer(canvas, 15);
+        $('toggleReplayBufBtn').textContent = 'Stop Buf';
+        showToast('Instant Replay buffer recording last 15s!', 'ok');
+      } catch (err) { showToast(err.message, 'err'); }
+    }
+  });
+  $('triggerReplayBtn')?.addEventListener('click', () => {
+    if (!window.RelayCastPro) return;
+    try {
+      window.RelayCastPro.triggerInstantReplay($('mediaSink'), 12);
+      showToast('Playing Instant Replay!', 'ok');
+    } catch (err) { showToast(err.message, 'warn'); }
+  });
+
+  // 11. Scheduled Scene Auto-Switch Playlist
+  let playlistTimer = null;
+  $('togglePlaylistBtn')?.addEventListener('click', () => {
+    if (playlistTimer) {
+      clearTimeout(playlistTimer); playlistTimer = null;
+      $('togglePlaylistBtn').textContent = 'Start Auto-Switch Timer';
+      showToast('Auto-switch timer cancelled.', 'info');
+      return;
+    }
+    const targetId = $('playlistTargetSelect')?.value;
+    const sec = Math.max(5, Math.min(3600, Number($('playlistSecInput')?.value) || 30));
+    const sc = appState.scenes.find((x) => x.id === targetId);
+    if (!sc) return showToast('Select a target scene first.', 'warn');
+    $('togglePlaylistBtn').textContent = `Cancel (${sec}s → ${sc.name})`;
+    playlistTimer = setTimeout(async () => {
+      playlistTimer = null;
+      if (appState.stingerVideoId && window.RelayCastPro) {
+        const blob = await getVideoBlob(appState.stingerVideoId).catch(() => null);
+        if (blob) window.RelayCastPro.playStinger(URL.createObjectURL(blob), $('mediaSink'));
+      }
+      transitionFromSceneId = appState.activeSceneId;
+      transitionAlpha = 0;
+      appState.activeSceneId = sc.id;
+      appState.programSceneId = sc.id;
+      saveState(); renderScenes(); renderSources();
+      $('togglePlaylistBtn').textContent = 'Start Auto-Switch Timer';
+      showToast(`Auto-switched to "${sc.name}"!`, 'ok');
+    }, sec * 1000);
+    showToast(`Will switch to "${sc.name}" in ${sec}s`, 'ok');
+  });
+
+  // 12. P2P Guest / Co-Host WebRTC
+  $('guestCreateOfferBtn')?.addEventListener('click', async () => {
+    if (!window.RelayCastPro) return;
+    try {
+      showToast('Generating WebRTC Offer...', 'info');
+      const code = await window.RelayCastPro.createGuestOffer($('mediaSink'));
+      if ($('guestOfferBox')) $('guestOfferBox').value = code;
+      copyToClipboard(code, 'Guest Offer code');
+    } catch (err) { showToast(`Offer error: ${err.message}`, 'err'); }
+  });
+  $('guestConnectBtn')?.addEventListener('click', async () => {
+    const ans = ($('guestAnswerBox')?.value || '').trim();
+    if (!ans) return showToast('Paste the guest Answer code first.', 'warn');
+    try {
+      await window.RelayCastPro.applyGuestAnswer(ans);
+      showToast('Guest P2P connection initialized!', 'ok');
+    } catch (err) { showToast(`Connect error: ${err.message}`, 'err'); }
+  });
+  $('guestCloseBtn')?.addEventListener('click', () => {
+    window.RelayCastPro?.closeGuest();
+    if ($('guestOfferBox')) $('guestOfferBox').value = '';
+    if ($('guestAnswerBox')) $('guestAnswerBox').value = '';
+    showToast('Guest disconnected.', 'info');
+  });
+
+  // 13. Pre-Stream Metadata & Readiness Checklist
+  function renderPreStreamChecklist() {
+    const box = $('preStreamCheckBox');
+    if (!box) return;
+    const checks = [
+      [appState.vps.connected, 'VPS connected'],
+      [appState.destinations.some((d) => d.enabled), 'Platform enabled'],
+      [hasActiveMic(), 'Microphone active'],
+      [!!(appState.meta?.title || '').trim(), 'Stream title filled'],
+    ];
+    box.innerHTML = checks.map(([ok, lbl]) => `<div>${ok ? '[OK]' : '[  ]'} ${lbl}</div>`).join('');
+  }
+  if ($('metaTitleInput')) {
+    $('metaTitleInput').value = appState.meta.title || '';
+    $('metaCategoryInput').value = appState.meta.category || '';
+    $('metaTagsInput').value = appState.meta.tags || '';
+    $('metaTitleInput').addEventListener('input', (e) => { appState.meta.title = e.target.value; saveState(); renderPreStreamChecklist(); });
+    $('metaCategoryInput').addEventListener('input', (e) => { appState.meta.category = e.target.value; saveState(); });
+    $('metaTagsInput').addEventListener('input', (e) => { appState.meta.tags = e.target.value; saveState(); });
+    $('copyMetaBtn')?.addEventListener('click', () => {
+      const txt = `Title: ${appState.meta.title}\nCategory: ${appState.meta.category}\nTags: ${appState.meta.tags}`;
+      copyToClipboard(txt, 'Stream metadata');
+    });
+  }
+
+  // 14. Custom Hotkeys Editor + Listener
+  const hkGrid = $('hotkeysEditorGrid');
+  if (hkGrid) {
+    const labels = { panic: 'Panic', brb: 'BRB', mic: 'Mic Mute', alert: 'Alert', goalPlus: 'Goal +1', replay: 'Replay', draw: 'Draw Pen' };
+    hkGrid.innerHTML = Object.entries(labels).map(([k, lbl]) =>
+      `<label style="display:flex;align-items:center;justify-content:space-between;gap:4px;"><span>${lbl}</span><input type="text" maxlength="1" data-hk="${k}" value="${escapeHtml(appState.hotkeys[k] || '')}" style="width:30px;text-align:center;text-transform:uppercase;padding:2px;" /></label>`
+    ).join('');
+    hkGrid.querySelectorAll('[data-hk]').forEach((inp) => inp.addEventListener('input', (e) => {
+      appState.hotkeys[e.target.dataset.hk] = e.target.value.toLowerCase().slice(0, 1);
+      saveState();
+    }));
+  }
+  window.addEventListener('keydown', (e) => {
+    const tag = (e.target?.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const key = e.key.toLowerCase();
+    const hk = appState.hotkeys || {};
+    if (key && key === hk.panic) $('panicBtn')?.click();
+    else if (key && key === hk.brb) $('manualFailoverBtn')?.click();
+    else if (key && key === hk.mic) $('hudMicChip')?.click();
+    else if (key && key === hk.alert) $('quickAlertBtn')?.click();
+    else if (key && key === hk.goalPlus) $('ovGoalPlus1')?.click();
+    else if (key && key === hk.replay) $('triggerReplayBtn')?.click();
+    else if (key && key === hk.draw) $('toggleDrawModeBtn')?.click();
+  });
+
+  // Auto-play Stinger transition on scene switch when selected
+  const origSceneBtnCheck = $('scenesList');
+  if (origSceneBtnCheck) {
+    origSceneBtnCheck.addEventListener('click', async () => {
+      if (appState.stingerVideoId && window.RelayCastPro) {
+        const blob = await getVideoBlob(appState.stingerVideoId).catch(() => null);
+        if (blob) window.RelayCastPro.playStinger(URL.createObjectURL(blob), $('mediaSink'));
+      }
+    }, true);
+  }
+})();
