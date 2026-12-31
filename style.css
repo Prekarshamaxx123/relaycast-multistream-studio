@@ -1248,3 +1248,23 @@ input:focus, select:focus { border-color: var(--accent); }
 .pro-pill.wait { background: rgba(245, 158, 11, 0.2); color: #fbbf24; animation: rcPulse 1.4s infinite; }
 @keyframes rcSlideFade { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes rcPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+/* Scheduled Streams List */
+.sched-list { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; max-height: 180px; overflow-y: auto; }
+.sched-item {
+  background: rgba(7, 11, 20, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 9px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sched-item.due { border-color: rgba(245, 158, 11, 0.65); }
+.sched-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 0.74rem; }
+.sched-cd { font-size: 0.68rem; font-weight: 800; color: #38bdf8; white-space: nowrap; font-family: ui-monospace, monospace; }
+.sched-item.due .sched-cd { color: #fbbf24; }
+.sched-meta { font-size: 0.66rem; color: var(--muted); }
+.sched-actions { display: flex; gap: 4px; }
+.sched-actions .btn-xs { padding: 2px 6px; font-size: 0.64rem; }
+#schedDateInput { color-scheme: dark; background: rgba(7, 11, 20, 0.85); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; }
