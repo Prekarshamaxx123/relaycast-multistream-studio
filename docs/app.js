@@ -227,8 +227,20 @@ const media = {
 };
 media.camVideo.muted = true;
 media.camVideo.playsInline = true;
+media.camVideo.autoplay = true;
+media.camVideo.setAttribute('playsinline', '');
+media.camVideo.setAttribute('muted', '');
 media.screenVideo.muted = true;
 media.screenVideo.playsInline = true;
+media.screenVideo.autoplay = true;
+media.screenVideo.setAttribute('playsinline', '');
+media.screenVideo.setAttribute('muted', '');
+// Attach to DOM so browsers reliably decode video frames on every platform
+const mediaSink = document.getElementById('mediaSink');
+if (mediaSink) {
+  mediaSink.appendChild(media.camVideo);
+  mediaSink.appendChild(media.screenVideo);
+}
 
 const live = {
   active: false,
@@ -248,6 +260,75 @@ const live = {
 const $ = (id) => document.getElementById(id);
 const canvas = $('stageCanvas');
 const ctx = canvas.getContext('2d');
+
+// Non-blocking toast notification (works even in embedded webviews where alert/confirm/prompt are blocked)
+function showToast(msg, type = 'info') {
+  const box = $('toastContainer');
+  if (!box) return;
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = String(msg);
+  box.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 180ms ease';
+    setTimeout(() => el.remove(), 220);
+  }, 3400);
+}
+
+async function copyToClipboard(text, label = 'Copied') {
+  const val = String(text || '');
+  if (!val) {
+    showToast('Nothing to copy yet.', 'warn');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(val);
+    showToast(`${label} copied to clipboard!`, 'ok');
+  } catch (_) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast(`${label} copied to clipboard!`, 'ok');
+    } catch (err) {
+      showToast(`Copy failed: ${err.message}`, 'err');
+    }
+  }
+}
+
+// Ensure active scene has a visible camera/screen source when user starts media
+function ensureMediaSourceVisible(type) {
+  const sc = activeScene();
+  if (!sc) return;
+  let existing = sc.sources.find((s) => s.type === type);
+  if (!existing) {
+    if (type === 'camera') {
+      const hasScreen = sc.sources.some((s) => s.type === 'screen' && s.visible && media.screenStream);
+      existing = createSourceByType('camera', hasScreen
+        ? { x: 920, y: 400, w: 320, h: 180 }
+        : { x: 0, y: 0, w: BASE_W, h: BASE_H });
+      sc.sources.push(existing);
+    } else {
+      existing = createSourceByType('screen', { x: 0, y: 0, w: BASE_W, h: BASE_H });
+      // Insert below camera/lowerthird if present
+      const camIdx = sc.sources.findIndex((s) => s.type === 'camera');
+      if (camIdx >= 0) sc.sources.splice(camIdx, 0, existing);
+      else sc.sources.push(existing);
+    }
+    selectedSourceId = existing.id;
+  } else {
+    existing.visible = true;
+  }
+  saveState();
+  renderSources();
+  renderInspector();
+}
 
 // Security helpers
 function escapeHtml(s) {
@@ -607,20 +688,39 @@ function renderScenes() {
     btn.addEventListener('click', () => {
       const sc = appState.scenes.find((x) => x.id === btn.dataset.renScene);
       if (!sc) return;
-      const next = prompt('Rename scene:', sc.name);
-      if (next && next.trim()) {
-        sc.name = next.trim().slice(0, 48);
+      const item = btn.closest('.dock-item');
+      const titleEl = item?.querySelector('.dock-item-title');
+      if (!titleEl) return;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.value = sc.name;
+      input.style.width = '110px';
+      input.style.padding = '2px 6px';
+      titleEl.replaceWith(input);
+      input.focus();
+      input.select();
+      const finish = () => {
+        const next = input.value.trim();
+        if (next) sc.name = next.slice(0, 48);
         saveState();
         renderScenes();
-      }
+      };
+      input.addEventListener('blur', finish);
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') input.blur();
+        if (ev.key === 'Escape') { input.value = sc.name; input.blur(); }
+      });
     });
   });
 
   list.querySelectorAll('[data-del-scene]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (appState.scenes.length <= 1) return alert('At least one scene is required.');
+      if (appState.scenes.length <= 1) {
+        showToast('At least one scene is required.', 'warn');
+        return;
+      }
       const id = btn.dataset.delScene;
-      if (!confirm('Delete this scene and all its sources?')) return;
+      const removed = appState.scenes.find((x) => x.id === id);
       appState.scenes = appState.scenes.filter((x) => x.id !== id);
       if (appState.activeSceneId === id) appState.activeSceneId = appState.scenes[0].id;
       selectedSourceId = null;
@@ -628,16 +728,15 @@ function renderScenes() {
       renderScenes();
       renderSources();
       renderInspector();
+      showToast(`Deleted scene "${removed?.name || 'Scene'}".`, 'info');
     });
   });
 }
 
 $('addSceneBtn').addEventListener('click', () => {
-  const name = prompt('New scene name:', `Scene ${appState.scenes.length + 1}`);
-  if (!name || !name.trim()) return;
   const sc = {
     id: uid('scene'),
-    name: name.trim().slice(0, 48),
+    name: `Scene ${appState.scenes.length + 1}`,
     sources: [
       {
         id: uid('src'),
@@ -646,6 +745,14 @@ $('addSceneBtn').addEventListener('click', () => {
         x: 0, y: 0, w: 1280, h: 720, opacity: 100, rotation: 0,
         visible: true, locked: true,
         props: { color: '#0f172a' },
+      },
+      {
+        id: uid('src'),
+        type: 'camera',
+        name: 'Camera',
+        x: 0, y: 0, w: 1280, h: 720, opacity: 100, rotation: 0,
+        visible: true, locked: false,
+        props: { borderColor: '#6366f1', borderWidth: 0 },
       },
     ],
   };
@@ -656,6 +763,7 @@ $('addSceneBtn').addEventListener('click', () => {
   renderScenes();
   renderSources();
   renderInspector();
+  showToast(`Created "${sc.name}". Click ✎ to rename.`, 'ok');
 });
 
 $('dupSceneBtn').addEventListener('click', () => {
@@ -917,7 +1025,13 @@ $('propFullBtn').addEventListener('click', () => {
   saveState();
 });
 
-$('resetSourceTransformBtn').addEventListener('click', () => $('propFullBtn').click());
+$('resetSourceTransformBtn').addEventListener('click', () => {
+  if (!selectedSource()) {
+    showToast('Select a source on the canvas or list first.', 'warn');
+    return;
+  }
+  $('propFullBtn').click();
+});
 
 $('propDeleteBtn').addEventListener('click', () => {
   const sc = activeScene();
@@ -993,20 +1107,47 @@ async function toggleCamera() {
     media.camStream = null;
     media.camVideo.srcObject = null;
     $('toggleCamBtn').textContent = 'Start Camera';
+    showToast('Camera stopped.', 'info');
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showToast('Camera API unavailable. Open this site over HTTPS (or localhost).', 'err');
     return;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
-      audio: true,
-    });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+        audio: true,
+      });
+    } catch (firstErr) {
+      // Retry video-only if mic is missing or blocked
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+        audio: false,
+      });
+      showToast('Microphone unavailable — camera started without mic.', 'warn');
+    }
     media.camStream = stream;
     media.camVideo.srcObject = stream;
-    await media.camVideo.play();
-    connectAudioTrack(stream, 'mic');
+    await media.camVideo.play().catch(() => {});
+    if (stream.getAudioTracks().length) {
+      connectAudioTrack(stream, 'mic');
+      if (media.audioCtx && media.audioCtx.state === 'suspended') {
+        media.audioCtx.resume().catch(() => {});
+      }
+    }
+    ensureMediaSourceVisible('camera');
     $('toggleCamBtn').textContent = 'Stop Camera';
+    showToast('Camera is active!', 'ok');
   } catch (err) {
-    alert(`Camera/Mic error: ${err.message}`);
+    const msg = err.name === 'NotAllowedError'
+      ? 'Camera permission denied. Allow camera access in browser settings.'
+      : err.name === 'NotFoundError'
+      ? 'No camera device found.'
+      : `Camera error: ${err.message}`;
+    showToast(msg, 'err');
   }
 }
 
@@ -1016,6 +1157,11 @@ async function toggleScreen() {
     media.screenStream = null;
     media.screenVideo.srcObject = null;
     $('toggleScreenBtn').textContent = 'Share Screen';
+    showToast('Screen share stopped.', 'info');
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    showToast('Screen share API unavailable in this browser/webview.', 'err');
     return;
   }
   try {
@@ -1025,16 +1171,27 @@ async function toggleScreen() {
     });
     media.screenStream = stream;
     media.screenVideo.srcObject = stream;
-    await media.screenVideo.play();
-    connectAudioTrack(stream, 'screen');
+    await media.screenVideo.play().catch(() => {});
+    if (stream.getAudioTracks().length) {
+      connectAudioTrack(stream, 'screen');
+      if (media.audioCtx && media.audioCtx.state === 'suspended') {
+        media.audioCtx.resume().catch(() => {});
+      }
+    }
+    ensureMediaSourceVisible('screen');
     $('toggleScreenBtn').textContent = 'Stop Screen';
+    showToast('Screen share is active!', 'ok');
     stream.getVideoTracks()[0].addEventListener('ended', () => {
       media.screenStream = null;
       media.screenVideo.srcObject = null;
       $('toggleScreenBtn').textContent = 'Share Screen';
     });
   } catch (err) {
-    if (err.name !== 'NotAllowedError') alert(`Screen share error: ${err.message}`);
+    if (err.name === 'NotAllowedError') {
+      showToast('Screen share cancelled or blocked by browser.', 'warn');
+    } else {
+      showToast(`Screen share error: ${err.message}`, 'err');
+    }
   }
 }
 
@@ -1114,7 +1271,8 @@ function renderPlugins() {
 
   box.querySelectorAll('[data-copy-plg]').forEach((b) => b.addEventListener('click', () => {
     const w = appState.plugins.find((x) => x.id === b.dataset.copyPlg);
-    if (w && w.url) navigator.clipboard.writeText(w.url);
+    if (w && w.url) copyToClipboard(w.url, 'Widget URL');
+    else showToast('No URL saved for this plugin.', 'warn');
   }));
 
   box.querySelectorAll('[data-del-plg]').forEach((b) => b.addEventListener('click', () => {
@@ -1587,9 +1745,9 @@ $('pairForm').addEventListener('submit', async (e) => {
 });
 
 $('disconnectVpsBtn').addEventListener('click', () => { appState.vps.connected = false; saveState(); updateVpsUi(); });
-$('copyInstallBtn').addEventListener('click', () => { navigator.clipboard.writeText($('vpsInstallCmd').textContent); alert('Copied setup command!'); });
-$('copyObsServerBtn').addEventListener('click', () => navigator.clipboard.writeText($('obsServerField').value));
-$('copyObsKeyBtn').addEventListener('click', () => navigator.clipboard.writeText($('obsKeyField').value));
+$('copyInstallBtn').addEventListener('click', () => copyToClipboard($('vpsInstallCmd').textContent, 'Setup command'));
+$('copyObsServerBtn').addEventListener('click', () => copyToClipboard($('obsServerField').value, 'OBS Server'));
+$('copyObsKeyBtn').addEventListener('click', () => copyToClipboard($('obsKeyField').value, 'OBS Key'));
 
 function updateWidgetUrlField() {
   const ov = getActiveLowerThird();
@@ -1606,11 +1764,8 @@ function updateWidgetUrlField() {
   $('openWidgetLink').href = full;
 }
 
-$('copyWidgetUrlBtn').addEventListener('click', () => {
-  navigator.clipboard.writeText($('widgetUrlField').value);
-  alert('Widget URL copied! Add as Browser Source (1280×720) in OBS.');
-});
-$('syncWidgetBtn').addEventListener('click', () => { pushWidgetUpdate(); alert('Overlay pushed to OBS widget!'); });
+$('copyWidgetUrlBtn').addEventListener('click', () => copyToClipboard($('widgetUrlField').value, 'Widget URL'));
+$('syncWidgetBtn').addEventListener('click', () => { pushWidgetUpdate(); showToast('Overlay pushed to OBS widget!', 'ok'); });
 
 // Adaptive Quality & MediaRecorder
 function currentProfile() {
@@ -1678,7 +1833,16 @@ function startRecorderOnWs(mime) {
 
 function updateGoLiveButton() {
   const enabledCount = appState.destinations.filter((d) => d.enabled).length;
-  $('goLiveBtn').disabled = !appState.vps.connected || enabledCount === 0 || live.active;
+  const btn = $('goLiveBtn');
+  const blocked = !appState.vps.connected || enabledCount === 0 || live.active;
+  btn.disabled = blocked;
+  if (!appState.vps.connected) {
+    btn.title = 'Connect your VPS first (VPS Connect tab)';
+  } else if (enabledCount === 0) {
+    btn.title = 'Add & enable at least 1 RTMP destination (Destinations tab)';
+  } else {
+    btn.title = 'Start live relay';
+  }
 }
 
 async function goLive() {
