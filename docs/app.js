@@ -6191,4 +6191,24 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     }, true);
   }
   $('sourcesSearchInput')?.addEventListener('input', () => renderSources());
+
+  // Sync clean ON/OFF pills on Pro Suite card headers
+  function syncProPills() {
+    const setPill = (id, on, onTxt = 'ON', offTxt = 'OFF') => {
+      const el = $(id);
+      if (!el) return;
+      el.textContent = on ? onTxt : offTxt;
+      el.classList.toggle('on', !!on);
+    };
+    setPill('pillGoal', !!appState.overlays?.goal?.enabled);
+    setPill('pillPoll', !!appState.overlays?.poll?.enabled);
+    setPill('pillRot', !!appState.overlays?.rotator?.enabled);
+    setPill('pillQr', !!appState.overlays?.qr?.enabled);
+    setPill('pillCap', !!window.RelayCastOverlays?.isCaptionsActive?.());
+    setPill('pillDraw', !!drawModeOn);
+    setPill('pillVert', !!appState.verticalMode, '9:16', '16:9');
+  }
+  syncProPills();
+  ['ovGoalEnabled', 'ovPollEnabled', 'ovRotEnabled', 'ovQrEnabled'].forEach((id) => $(id)?.addEventListener('change', syncProPills));
+  ['toggleCaptionsBtn', 'toggleDrawModeBtn', 'toggleVerticalBtn'].forEach((id) => $(id)?.addEventListener('click', () => setTimeout(syncProPills, 60)));
 })();

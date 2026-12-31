@@ -15,7 +15,7 @@
   <link rel="canonical" href="https://prekarshamaxx123.github.io/relaycast-multistream-studio/" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23fff'/%3E%3C/svg%3E" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=20261231ad" />
+  <link rel="stylesheet" href="style.css?v=20261231ae" />
 </head>
 <body>
   <!-- TOP NAVIGATION BAR -->
@@ -666,11 +666,11 @@
           </div>
         </div>
 
-        <!-- CATEGORY: PRO STREAMER SUITE (16 Options) -->
+        <!-- CATEGORY: PRO STREAMER SUITE (Clean Collapsible Cards) -->
         <div class="cat-pane" id="cat-pro">
           <div class="pane-head">
             <h3>Pro Suite</h3>
-            <span class="pane-sub">Creator tools</span>
+            <span class="pane-sub">Click a card to edit</span>
           </div>
           <div class="subtab-bar" id="proSubtabs">
             <button class="subtab-btn active" data-pro-sub="overlays">Overlays</button>
@@ -680,140 +680,223 @@
 
           <!-- SUB: OVERLAYS -->
           <div class="pro-subpane" id="proSub-overlays">
-            <div class="hint-card tiny">
-              <div class="row-gap space-between"><strong>1. Goal Bar</strong><label class="checkbox-row" style="margin:0;"><input type="checkbox" id="ovGoalEnabled" /><span>Show</span></label></div>
-              <input type="text" id="ovGoalTitle" placeholder="Follower Goal" value="Follower Goal" style="margin-top:4px;" />
-              <div class="grid-2" style="margin-top:4px;">
-                <input type="number" id="ovGoalCur" min="0" value="65" title="Current" />
-                <input type="number" id="ovGoalTarget" min="1" value="100" title="Target" />
+            <details class="pro-card" open>
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="8" width="18" height="8" rx="4"/><line x1="7" y1="12" x2="14" y2="12"/></svg></span>
+                <span class="pro-meta"><strong>Goal Bar</strong><small>Follower or sub target</small></span>
+                <span class="pro-pill" id="pillGoal">OFF</span>
+              </summary>
+              <div class="pro-card-body">
+                <label class="pro-toggle"><input type="checkbox" id="ovGoalEnabled" /><span>Show on stream</span></label>
+                <label class="field"><span>Title</span><input type="text" id="ovGoalTitle" placeholder="Follower Goal" value="Follower Goal" /></label>
+                <div class="grid-2">
+                  <label class="field"><span>Current</span><input type="number" id="ovGoalCur" min="0" value="65" /></label>
+                  <label class="field"><span>Target</span><input type="number" id="ovGoalTarget" min="1" value="100" /></label>
+                </div>
+                <div class="row-gap">
+                  <button class="btn btn-xs btn-ghost" id="ovGoalMinus" style="flex:1;">-1</button>
+                  <button class="btn btn-xs btn-primary" id="ovGoalPlus1" style="flex:1;">+1</button>
+                  <button class="btn btn-xs btn-ghost" id="ovGoalPlus5" style="flex:1;">+5</button>
+                </div>
               </div>
-              <div class="row-gap" style="margin-top:4px;">
-                <button class="btn btn-xs btn-ghost" id="ovGoalMinus" style="flex:1;">-1</button>
-                <button class="btn btn-xs btn-primary" id="ovGoalPlus1" style="flex:1;">+1</button>
-                <button class="btn btn-xs btn-ghost" id="ovGoalPlus5" style="flex:1;">+5</button>
-              </div>
-            </div>
+            </details>
 
-            <div class="hint-card tiny" style="margin-top:6px;">
-              <div class="row-gap space-between"><strong>2. Live Poll</strong><label class="checkbox-row" style="margin:0;"><input type="checkbox" id="ovPollEnabled" /><span>Show</span></label></div>
-              <input type="text" id="ovPollQ" placeholder="Question..." value="What next?" style="margin-top:4px;" />
-              <div class="grid-2" style="margin-top:4px;">
-                <input type="text" id="ovPollA" value="Gaming" />
-                <input type="text" id="ovPollB" value="Coding" />
+            <details class="pro-card">
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="19" x2="6" y2="11"/><line x1="12" y1="19" x2="12" y2="5"/><line x1="18" y1="19" x2="18" y2="14"/></svg></span>
+                <span class="pro-meta"><strong>Live Poll</strong><small>A / B viewer voting</small></span>
+                <span class="pro-pill" id="pillPoll">OFF</span>
+              </summary>
+              <div class="pro-card-body">
+                <label class="pro-toggle"><input type="checkbox" id="ovPollEnabled" /><span>Show on stream</span></label>
+                <label class="field"><span>Question</span><input type="text" id="ovPollQ" placeholder="What next?" value="What next?" /></label>
+                <div class="grid-2">
+                  <label class="field"><span>Option A</span><input type="text" id="ovPollA" value="Gaming" /></label>
+                  <label class="field"><span>Option B</span><input type="text" id="ovPollB" value="Coding" /></label>
+                </div>
+                <div class="row-gap">
+                  <button class="btn btn-xs btn-primary" id="ovPollVoteA" style="flex:1;">+A</button>
+                  <button class="btn btn-xs btn-primary" id="ovPollVoteB" style="flex:1;">+B</button>
+                  <button class="btn btn-xs btn-ghost" id="ovPollReset">Reset</button>
+                </div>
               </div>
-              <div class="row-gap" style="margin-top:4px;">
-                <button class="btn btn-xs btn-primary" id="ovPollVoteA" style="flex:1;">+A</button>
-                <button class="btn btn-xs btn-primary" id="ovPollVoteB" style="flex:1;">+B</button>
-                <button class="btn btn-xs btn-ghost" id="ovPollReset">Reset</button>
-              </div>
-            </div>
+            </details>
 
-            <div class="hint-card tiny" style="margin-top:6px;">
-              <div class="row-gap space-between"><strong>3. Social / Sponsor Rotator</strong><label class="checkbox-row" style="margin:0;"><input type="checkbox" id="ovRotEnabled" /><span>Show</span></label></div>
-              <textarea id="ovRotItems" rows="3" placeholder="YT: @yourchannel&#10;TikTok: @yourchannel" style="width:100%;margin-top:4px;font-size:0.72rem;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 6px;">YouTube: @yourchannel&#10;TikTok: @yourchannel&#10;Discord: discord.gg/relay</textarea>
-              <label class="field" style="margin-top:4px;"><span>Rotate every (sec)</span><input type="number" id="ovRotSec" min="3" max="30" value="6" /></label>
-            </div>
-
-            <div class="hint-card tiny" style="margin-top:6px;">
-              <div class="row-gap space-between"><strong>4. Live Captions (Free STT)</strong></div>
-              <div class="row-gap" style="margin-top:4px;">
-                <select id="captionLangSelect" class="select-xs" style="flex:1;">
-                  <option value="si-LK">Sinhala (si-LK)</option>
-                  <option value="en-US" selected>English (en-US)</option>
-                  <option value="ta-IN">Tamil (ta-IN)</option>
-                </select>
-                <button class="btn btn-xs btn-primary" id="toggleCaptionsBtn">Start</button>
+            <details class="pro-card">
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></span>
+                <span class="pro-meta"><strong>Social Rotator</strong><small>Auto-cycle handles</small></span>
+                <span class="pro-pill" id="pillRot">OFF</span>
+              </summary>
+              <div class="pro-card-body">
+                <label class="pro-toggle"><input type="checkbox" id="ovRotEnabled" /><span>Show on stream</span></label>
+                <label class="field"><span>One handle per line</span><textarea id="ovRotItems" rows="3" class="pro-textarea" placeholder="YT: @yourchannel&#10;TikTok: @yourchannel">YouTube: @yourchannel&#10;TikTok: @yourchannel&#10;Discord: discord.gg/relay</textarea></label>
+                <label class="field"><span>Switch every (sec)</span><input type="number" id="ovRotSec" min="3" max="30" value="6" /></label>
               </div>
-            </div>
+            </details>
 
-            <div class="hint-card tiny" style="margin-top:6px;">
-              <div class="row-gap space-between"><strong>5. Offline QR Code</strong><label class="checkbox-row" style="margin:0;"><input type="checkbox" id="ovQrEnabled" /><span>Show</span></label></div>
-              <input type="url" id="ovQrUrl" placeholder="https://youtube.com/@you" value="https://youtube.com" style="margin-top:4px;" />
-              <div class="grid-2" style="margin-top:4px;">
-                <input type="text" id="ovQrLabel" placeholder="Scan to Follow" value="Scan to Follow" />
-                <input type="number" id="ovQrSize" min="84" max="180" value="112" />
+            <details class="pro-card">
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="13" x2="10" y2="13"/><line x1="12" y1="13" x2="18" y2="13"/></svg></span>
+                <span class="pro-meta"><strong>Live Captions</strong><small>Free Sinhala / EN text</small></span>
+                <span class="pro-pill" id="pillCap">OFF</span>
+              </summary>
+              <div class="pro-card-body">
+                <label class="field"><span>Language</span>
+                  <select id="captionLangSelect" class="select-xs">
+                    <option value="si-LK">Sinhala (si-LK)</option>
+                    <option value="en-US" selected>English (en-US)</option>
+                    <option value="ta-IN">Tamil (ta-IN)</option>
+                  </select>
+                </label>
+                <button class="btn btn-xs btn-primary full" id="toggleCaptionsBtn">Start</button>
               </div>
-            </div>
+            </details>
 
-            <div class="hint-card tiny" style="margin-top:6px;">
-              <div class="row-gap space-between"><strong>6. Whiteboard Pen</strong><button class="btn btn-xs btn-ghost" id="toggleDrawModeBtn">Draw: Off</button></div>
-              <div class="row-gap" style="margin-top:4px;">
-                <input type="color" id="drawColorInput" value="#f43f5e" style="width:36px;height:26px;" />
-                <input type="range" id="drawWidthInput" min="2" max="16" value="5" style="flex:1;" />
-                <button class="btn btn-xs btn-ghost" id="drawUndoBtn">Undo</button>
-                <button class="btn btn-xs btn-ghost" id="drawClearBtn">Clear</button>
+            <details class="pro-card">
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></span>
+                <span class="pro-meta"><strong>QR Code</strong><small>Offline scan badge</small></span>
+                <span class="pro-pill" id="pillQr">OFF</span>
+              </summary>
+              <div class="pro-card-body">
+                <label class="pro-toggle"><input type="checkbox" id="ovQrEnabled" /><span>Show on stream</span></label>
+                <label class="field"><span>Link URL</span><input type="url" id="ovQrUrl" placeholder="https://youtube.com/@you" value="https://youtube.com" /></label>
+                <div class="grid-2">
+                  <label class="field"><span>Label</span><input type="text" id="ovQrLabel" placeholder="Scan to Follow" value="Scan to Follow" /></label>
+                  <label class="field"><span>Size (px)</span><input type="number" id="ovQrSize" min="84" max="180" value="112" /></label>
+                </div>
               </div>
-            </div>
+            </details>
+
+            <details class="pro-card">
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg></span>
+                <span class="pro-meta"><strong>Whiteboard Pen</strong><small>Draw on preview</small></span>
+                <span class="pro-pill" id="pillDraw">OFF</span>
+              </summary>
+              <div class="pro-card-body">
+                <button class="btn btn-xs btn-ghost full" id="toggleDrawModeBtn">Draw: Off</button>
+                <div class="row-gap" style="margin-top:6px;">
+                  <input type="color" id="drawColorInput" value="#f43f5e" style="width:36px;height:28px;" />
+                  <input type="range" id="drawWidthInput" min="2" max="16" value="5" style="flex:1;" />
+                </div>
+                <div class="row-gap" style="margin-top:6px;">
+                  <button class="btn btn-xs btn-ghost" id="drawUndoBtn" style="flex:1;">Undo</button>
+                  <button class="btn btn-xs btn-ghost" id="drawClearBtn" style="flex:1;">Clear</button>
+                </div>
+              </div>
+            </details>
           </div>
 
           <!-- SUB: BROADCAST / LIVE TOOLS -->
           <div class="pro-subpane hidden" id="proSub-broadcast">
-            <button class="btn btn-sm btn-danger full" id="panicBtn" title="Instantly mute all audio &amp; show black/BRB screen">PANIC: Mute All &amp; Hide</button>
+            <button class="btn btn-sm btn-danger full" id="panicBtn" title="Instantly mute all audio &amp; show black/BRB screen" style="margin-bottom:6px;">PANIC: Mute All &amp; Hide</button>
 
-            <div class="hint-card tiny" style="margin-top:8px;">
-              <strong>Vertical 9:16 Mode (TikTok / Shorts)</strong>
-              <button class="btn btn-xs btn-primary full" id="toggleVerticalBtn" style="margin-top:4px;">Switch to 9:16 Portrait (720×1280)</button>
-            </div>
-
-            <div class="hint-card tiny" style="margin-top:6px;">
-              <strong>Multi-Cam Switcher</strong>
-              <select id="camDeviceSelect" class="select-xs" style="width:100%;margin-top:4px;"><option value="">Default Camera</option></select>
-              <div class="row-gap" style="margin-top:4px;">
-                <button class="btn btn-xs btn-ghost" id="refreshCamsBtn" style="flex:1;">Refresh Cams</button>
-                <button class="btn btn-xs btn-primary" id="switchCamBtn" style="flex:1;">Switch Cam</button>
+            <details class="pro-card" open>
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="7" y="2" width="10" height="20" rx="2"/></svg></span>
+                <span class="pro-meta"><strong>Vertical 9:16</strong><small>TikTok / Shorts mode</small></span>
+                <span class="pro-pill" id="pillVert">16:9</span>
+              </summary>
+              <div class="pro-card-body">
+                <button class="btn btn-xs btn-primary full" id="toggleVerticalBtn">Switch to 9:16 Portrait (720×1280)</button>
               </div>
-            </div>
+            </details>
 
-            <div class="hint-card tiny" style="margin-top:6px;">
-              <strong>Instant Replay Buffer (15s)</strong>
-              <div class="row-gap" style="margin-top:4px;">
-                <button class="btn btn-xs btn-ghost" id="toggleReplayBufBtn" style="flex:1;">Start Buf</button>
-                <button class="btn btn-xs btn-primary" id="triggerReplayBtn" style="flex:1;">Replay 15s</button>
+            <details class="pro-card">
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></span>
+                <span class="pro-meta"><strong>Multi-Cam</strong><small>Switch camera live</small></span>
+              </summary>
+              <div class="pro-card-body">
+                <select id="camDeviceSelect" class="select-xs" style="width:100%;"><option value="">Default Camera</option></select>
+                <div class="row-gap" style="margin-top:6px;">
+                  <button class="btn btn-xs btn-ghost" id="refreshCamsBtn" style="flex:1;">Refresh</button>
+                  <button class="btn btn-xs btn-primary" id="switchCamBtn" style="flex:1;">Switch Cam</button>
+                </div>
               </div>
-            </div>
+            </details>
 
-            <div class="hint-card tiny" style="margin-top:6px;">
-              <strong>Stinger Video Transition</strong>
-              <select id="stingerVideoSelect" class="select-xs" style="width:100%;margin-top:4px;"><option value="">None (use Fade/Slide/Zoom)</option></select>
-            </div>
-
-            <div class="hint-card tiny" style="margin-top:6px;">
-              <strong>Scene Auto-Switch Playlist</strong>
-              <div class="row-gap" style="margin-top:4px;">
-                <select id="playlistTargetSelect" class="select-xs" style="flex:1;"></select>
-                <input type="number" id="playlistSecInput" min="5" max="3600" value="30" style="width:58px;" title="Seconds" />
+            <details class="pro-card">
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></span>
+                <span class="pro-meta"><strong>Instant Replay</strong><small>Last 15 sec clip</small></span>
+              </summary>
+              <div class="pro-card-body">
+                <div class="row-gap">
+                  <button class="btn btn-xs btn-ghost" id="toggleReplayBufBtn" style="flex:1;">Start Buf</button>
+                  <button class="btn btn-xs btn-primary" id="triggerReplayBtn" style="flex:1;">Replay 15s</button>
+                </div>
               </div>
-              <button class="btn btn-xs btn-ghost full" id="togglePlaylistBtn" style="margin-top:4px;">Start Auto-Switch Timer</button>
-            </div>
+            </details>
+
+            <details class="pro-card">
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg></span>
+                <span class="pro-meta"><strong>Stinger Video</strong><small>Transition clip</small></span>
+              </summary>
+              <div class="pro-card-body">
+                <select id="stingerVideoSelect" class="select-xs" style="width:100%;"><option value="">None (use Fade/Slide/Zoom)</option></select>
+              </div>
+            </details>
+
+            <details class="pro-card">
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg></span>
+                <span class="pro-meta"><strong>Auto-Switch</strong><small>Scene countdown timer</small></span>
+              </summary>
+              <div class="pro-card-body">
+                <div class="row-gap">
+                  <select id="playlistTargetSelect" class="select-xs" style="flex:1;"></select>
+                  <input type="number" id="playlistSecInput" min="5" max="3600" value="30" style="width:62px;" title="Seconds" />
+                </div>
+                <button class="btn btn-xs btn-ghost full" id="togglePlaylistBtn" style="margin-top:6px;">Start Auto-Switch Timer</button>
+              </div>
+            </details>
           </div>
 
           <!-- SUB: PREP, GUEST & HOTKEYS -->
           <div class="pro-subpane hidden" id="proSub-prep">
-            <div class="hint-card tiny">
-              <strong>Guest / Co-Host (P2P WebRTC)</strong>
-              <p class="muted" style="margin:2px 0 4px;">Direct browser-to-browser video (zero extra VPS bandwidth). Share Offer code, paste guest Answer.</p>
-              <button class="btn btn-xs btn-primary full" id="guestCreateOfferBtn">1. Create Guest Offer</button>
-              <textarea id="guestOfferBox" rows="2" readonly placeholder="Offer code appears here..." style="width:100%;margin-top:4px;font-size:0.65rem;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px;"></textarea>
-              <textarea id="guestAnswerBox" rows="2" placeholder="2. Paste guest Answer code here..." style="width:100%;margin-top:4px;font-size:0.65rem;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px;"></textarea>
-              <div class="row-gap" style="margin-top:4px;">
-                <button class="btn btn-xs btn-primary" id="guestConnectBtn" style="flex:1;">Connect</button>
-                <button class="btn btn-xs btn-ghost" id="guestCloseBtn">Close</button>
+            <details class="pro-card" open>
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+                <span class="pro-meta"><strong>Guest Co-Host</strong><small>P2P WebRTC video</small></span>
+              </summary>
+              <div class="pro-card-body">
+                <button class="btn btn-xs btn-primary full" id="guestCreateOfferBtn">1. Create Guest Offer</button>
+                <textarea id="guestOfferBox" rows="2" readonly class="pro-textarea" placeholder="Offer code appears here..." style="margin-top:6px;"></textarea>
+                <textarea id="guestAnswerBox" rows="2" class="pro-textarea" placeholder="2. Paste guest Answer code here..." style="margin-top:6px;"></textarea>
+                <div class="row-gap" style="margin-top:6px;">
+                  <button class="btn btn-xs btn-primary" id="guestConnectBtn" style="flex:1;">Connect</button>
+                  <button class="btn btn-xs btn-ghost" id="guestCloseBtn">Close</button>
+                </div>
               </div>
-            </div>
+            </details>
 
-            <div class="hint-card tiny" style="margin-top:6px;">
-              <strong>Pre-Stream Title &amp; Metadata</strong>
-              <input type="text" id="metaTitleInput" placeholder="Stream Title..." style="margin-top:4px;" />
-              <input type="text" id="metaCategoryInput" placeholder="Category / Game..." style="margin-top:4px;" />
-              <input type="text" id="metaTagsInput" placeholder="Tags (comma separated)..." style="margin-top:4px;" />
-              <button class="btn btn-xs btn-ghost full" id="copyMetaBtn" style="margin-top:4px;">Copy All Metadata</button>
-              <div id="preStreamCheckBox" class="muted tiny" style="margin-top:4px;"></div>
-            </div>
+            <details class="pro-card">
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+                <span class="pro-meta"><strong>Title &amp; Checklist</strong><small>Stream metadata</small></span>
+              </summary>
+              <div class="pro-card-body">
+                <label class="field"><span>Title</span><input type="text" id="metaTitleInput" placeholder="Stream Title..." /></label>
+                <label class="field"><span>Category / Game</span><input type="text" id="metaCategoryInput" placeholder="Category / Game..." /></label>
+                <label class="field"><span>Tags</span><input type="text" id="metaTagsInput" placeholder="gaming, live, sinhala" /></label>
+                <button class="btn btn-xs btn-ghost full" id="copyMetaBtn">Copy All Metadata</button>
+                <div id="preStreamCheckBox" class="pro-checklist" style="margin-top:6px;"></div>
+              </div>
+            </details>
 
-            <div class="hint-card tiny" style="margin-top:6px;">
-              <strong>Custom Hotkeys (Single Key)</strong>
-              <div class="grid-2 tiny" id="hotkeysEditorGrid" style="margin-top:4px;gap:4px;"></div>
-            </div>
+            <details class="pro-card">
+              <summary class="pro-card-head">
+                <span class="pro-ico"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><line x1="6" y1="8" x2="6" y2="8"/><line x1="10" y1="8" x2="10" y2="8"/><line x1="14" y1="8" x2="14" y2="8"/><line x1="18" y1="8" x2="18" y2="8"/><line x1="8" y1="16" x2="16" y2="16"/></svg></span>
+                <span class="pro-meta"><strong>Hotkeys</strong><small>Single-key shortcuts</small></span>
+              </summary>
+              <div class="pro-card-body">
+                <div class="grid-2" id="hotkeysEditorGrid" style="gap:6px;"></div>
+              </div>
+            </details>
           </div>
         </div>
       </aside>
@@ -1177,11 +1260,11 @@ ALLOWED_ORIGINS=https://prekarshamaxx123.github.io bash install.sh</pre>
   <div id="mediaSink" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="js/storage-backup.js?v=20261231ad"></script>
-  <script src="js/health-remote.js?v=20261231ad"></script>
-  <script src="js/streamer-overlays.js?v=20261231ad"></script>
-  <script src="js/pro-broadcast.js?v=20261231ad"></script>
-  <script src="js/extra-sources.js?v=20261231ad"></script>
-  <script src="app.js?v=20261231ad"></script>
+  <script src="js/storage-backup.js?v=20261231ae"></script>
+  <script src="js/health-remote.js?v=20261231ae"></script>
+  <script src="js/streamer-overlays.js?v=20261231ae"></script>
+  <script src="js/pro-broadcast.js?v=20261231ae"></script>
+  <script src="js/extra-sources.js?v=20261231ae"></script>
+  <script src="app.js?v=20261231ae"></script>
 </body>
 </html>
