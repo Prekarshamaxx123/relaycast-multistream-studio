@@ -3247,13 +3247,6 @@ function renderStage() {
       }
     }
   }
-  if (live.active) {
-    ctx.fillStyle = '#ef4444';
-    ctx.fillRect(BASE_W - 108, 20, 86, 30);
-    ctx.fillStyle = '#fff';
-    ctx.font = '700 15px Inter, system-ui, sans-serif';
-    ctx.fillText('LIVE', BASE_W - 82, 40);
-  }
   if (!live.active && !previewFailover) {
     if (showSafeGrid) {
       ctx.save();
@@ -3378,13 +3371,6 @@ function renderStage() {
       renderSceneInto(pCtx, programCanvas, progScene, true);
     }
 
-    if (live.active) {
-      pCtx.fillStyle = '#ef4444';
-      pCtx.fillRect(BASE_W - 108, 20, 86, 30);
-      pCtx.fillStyle = '#fff';
-      pCtx.font = '700 15px Inter, system-ui, sans-serif';
-      pCtx.fillText('LIVE', BASE_W - 82, 40);
-    }
     if (pinnedMessage && pinnedMessage.text) drawPinnedCard(pCtx, pinnedMessage);
     if (activeAlertCard && Date.now() < activeAlertCard.until) drawAlertPopupCard(pCtx, activeAlertCard);
     if (window.RelayCastOverlays) {
@@ -5502,9 +5488,13 @@ function connectAudioTrack(stream, kind) {
     const src = media.audioCtx.createMediaStreamSource(stream);
     media.micSourceNode = src;
 
-    // Studio voice cleanup chain: High-pass (kills hum/rumble) -> Presence EQ -> Low-pass (kills hiss) -> Compressor -> Noise Gate
+    // Studio voice cleanup chain: High-pass (kills rumble) -> 50/60Hz Notch (kills AC/charger hum) -> Presence EQ -> Low-pass (kills hiss) -> Compressor -> Noise Gate
     const highpass = media.audioCtx.createBiquadFilter();
     highpass.type = 'highpass';
+    const hum50 = media.audioCtx.createBiquadFilter();
+    hum50.type = 'notch'; hum50.frequency.value = 50; hum50.Q.value = 10;
+    const hum60 = media.audioCtx.createBiquadFilter();
+    hum60.type = 'notch'; hum60.frequency.value = 60; hum60.Q.value = 10;
     const presence = media.audioCtx.createBiquadFilter();
     presence.type = 'peaking';
     presence.frequency.value = 3000;
@@ -5518,13 +5508,15 @@ function connectAudioTrack(stream, kind) {
     const gateGain = media.audioCtx.createGain();
     gateGain.gain.value = 1;
 
-    media.micFilters = { highpass, presence, lowpass, comp, gateGain };
+    media.micFilters = { highpass, hum50, hum60, presence, lowpass, comp, gateGain };
     media.micGain = gain;
 
     // Raw analyser reads mic before gate so gate knows when user starts talking!
     src.connect(media.analyser);
     src.connect(highpass);
-    highpass.connect(presence);
+    highpass.connect(hum50);
+    hum50.connect(hum60);
+    hum60.connect(presence);
     presence.connect(lowpass);
     lowpass.connect(comp);
     comp.connect(gateGain);
@@ -5550,21 +5542,29 @@ function applyNoiseFilterPreset() {
   const preset = appState.audio.voicePreset || 'podcast';
   if (!on) {
     f.highpass.frequency.value = 10;
+    if (f.hum50) f.hum50.Q.value = 0.001;
+    if (f.hum60) f.hum60.Q.value = 0.001;
     f.presence.gain.value = 0;
     f.lowpass.frequency.value = 20000;
   } else if (preset === 'strong') {
-    f.highpass.frequency.value = 150;
-    f.presence.gain.value = 4;
-    f.lowpass.frequency.value = 7800;
+    f.highpass.frequency.value = 185;
+    if (f.hum50) f.hum50.Q.value = 10;
+    if (f.hum60) f.hum60.Q.value = 10;
+    f.presence.gain.value = 4.5;
+    f.lowpass.frequency.value = 6400;
   } else if (preset === 'natural') {
-    f.highpass.frequency.value = 75;
+    f.highpass.frequency.value = 85;
+    if (f.hum50) f.hum50.Q.value = 8;
+    if (f.hum60) f.hum60.Q.value = 8;
     f.presence.gain.value = 1.5;
-    f.lowpass.frequency.value = 16000;
+    f.lowpass.frequency.value = 15000;
   } else {
     // podcast
-    f.highpass.frequency.value = 100;
+    f.highpass.frequency.value = 120;
+    if (f.hum50) f.hum50.Q.value = 10;
+    if (f.hum60) f.hum60.Q.value = 10;
     f.presence.gain.value = 3;
-    f.lowpass.frequency.value = 11500;
+    f.lowpass.frequency.value = 10500;
   }
 }
 
@@ -5597,7 +5597,7 @@ setInterval(() => {
       noiseGateOpen = false;
     }
     noiseGateStatus = noiseGateOpen ? 'open' : 'closed';
-    gateGain.gain.setTargetAtTime(noiseGateOpen ? 1 : 0.008, media.audioCtx.currentTime, noiseGateOpen ? 0.012 : 0.14);
+    gateGain.gain.setTargetAtTime(noiseGateOpen ? 1 : 0.002, media.audioCtx.currentTime, noiseGateOpen ? 0.01 : 0.13);
   }
   const pill = $('gateStatePill');
   if (pill) {
