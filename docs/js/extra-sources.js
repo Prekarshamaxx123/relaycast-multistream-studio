@@ -78,7 +78,7 @@
       case 'stopwatch':
         return { name: 'Stopwatch', x: 960, y: 32, w: 260, h: 78, props: { label: 'ELAPSED', color: '#f8fafc', accent: '#a855f7', bgColor: 'rgba(10,14,26,0.9)' } };
       case 'shape':
-        return { name: 'Shape / Arrow', x: 420, y: 240, w: 180, h: 120, props: { shapeType: 'arrow', fillColor: 'rgba(99,102,241,0.22)', strokeColor: '#38bdf8', strokeWidth: 5 } };
+        return { name: 'Shape / Arrow', x: 420, y: 240, w: 180, h: 120, props: { shapeType: 'arrow', fillColor: '#6366f1', fillOpacity: 25, strokeColor: '#38bdf8', strokeWidth: 5 } };
       case 'qr':
         return { name: 'QR Code', x: 1080, y: 40, w: 160, h: 184, props: { url: 'https://youtube.com', label: 'Scan to Follow' } };
       case 'guest':
@@ -369,7 +369,10 @@
     }
 
     if (s.type === 'shape') {
-      const fill = p.fillColor || 'rgba(99,102,241,0.22)';
+      const hex = /^#[0-9a-f]{6}$/i.test(p.fillColor || '') ? p.fillColor : '#6366f1';
+      const n = parseInt(hex.slice(1), 16);
+      const fillOp = Math.max(0, Math.min(100, Number(p.fillOpacity ?? 25))) / 100;
+      const fill = `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${fillOp})`;
       const stroke = p.strokeColor || '#38bdf8';
       const sw = Math.max(1, Number(p.strokeWidth) || 5);
       ctx.save();
