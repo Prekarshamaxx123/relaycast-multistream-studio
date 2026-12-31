@@ -181,7 +181,7 @@ function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
         const entry = websiteFrameEls.get(s.id);
         if (entry && localHtmlCache.has(p.localHtmlId)) {
           entry.bundle = localHtmlCache.get(p.localHtmlId);
-          entry.frame.src = `sandbox.html?v=20261231au&r=${Date.now()}`;
+          entry.frame.src = `sandbox.html?v=20261231ba&r=${Date.now()}`;
           showToast('Reloaded local HTML bundle!', 'info');
         }
       });
@@ -4374,6 +4374,7 @@ function renderInspector() {
     addCheck(labelText, !!p.chromaEnabled, (v) => { p.chromaEnabled = v; });
     const isIframeOnly = (s.type === 'website' || s.type === 'widget') && !websiteTabStreams.has(s.id);
     const isPicking = pickingChromaForSourceId === s.id;
+    let keyColorInput = null;
     const pickBtn = document.createElement('button');
     pickBtn.type = 'button';
     pickBtn.className = `btn btn-xs ${isPicking ? 'btn-danger-ghost' : 'btn-primary'} full`;
@@ -4394,15 +4395,27 @@ function renderInspector() {
             p.chromaEnabled = true;
             p.chromaColor = picked.sRGBHex.toLowerCase();
             saveState(); renderInspector();
-            showToast(`Picked ${p.chromaColor}!`, 'ok');
+            showToast(`Picked ${p.chromaColor} — background removed!`, 'ok');
           }
-        } catch (_) {}
-        return;
+          return;
+        } catch (err) {
+          if (err?.name === 'AbortError') return;
+          showToast('Screen eyedropper unavailable — use the Key Color picker below or BG Blend Mode.', 'warn');
+          if (keyColorInput) {
+            p.chromaEnabled = true;
+            saveState();
+            keyColorInput.click();
+          }
+          return;
+        }
       }
       if (isIframeOnly) {
         showToast('Your browser blocks reading Website iframe pixels directly — use the Key Color picker below or BG Blend Mode.', 'warn');
-        const colInput = dyn.querySelector('input[type="color"]');
-        if (colInput) colInput.click();
+        if (keyColorInput) {
+          p.chromaEnabled = true;
+          saveState();
+          keyColorInput.click();
+        }
         return;
       }
       setChromaPickingMode(s.id);
@@ -4410,7 +4423,7 @@ function renderInspector() {
       showToast('Hover & click the background color on the preview (Esc to cancel).', 'info');
     });
     dyn.appendChild(pickBtn);
-    addColor('Key Color', p.chromaColor || '#00ff00', (v) => { p.chromaColor = v; });
+    keyColorInput = addColor('Key Color', p.chromaColor || '#00ff00', (v) => { p.chromaColor = v; p.chromaEnabled = true; });
     addSlider('Similarity', Number(p.chromaSimilarity ?? 85), 10, 180, 1, '', (v) => { p.chromaSimilarity = v; });
     addSlider('Smoothness', Number(p.chromaSmoothness ?? 24), 1, 80, 1, '', (v) => { p.chromaSmoothness = v; });
     addSection('Source Crop (%)');
@@ -4892,7 +4905,7 @@ function renderInspector() {
       if (!entry) return;
       if (p.localHtmlId && localHtmlCache.has(p.localHtmlId)) {
         entry.bundle = localHtmlCache.get(p.localHtmlId);
-        entry.frame.src = `sandbox.html?v=20261231au&r=${Date.now()}`;
+        entry.frame.src = `sandbox.html?v=20261231ba&r=${Date.now()}`;
         showToast('Reloaded local HTML bundle!', 'info');
       } else if (p.url && isSafeHttpUrl(p.url)) {
         entry.frame.src = p.url;
@@ -6621,6 +6634,93 @@ if (new URLSearchParams(window.location.search).get('remote') === '1') {
   openRemoteMode(true);
 }
 
+// Real-time SVG Chroma Key filter for Website URL & Widget iframes (works on cross-origin URLs without pixel readback)
+const SVG_NS = 'http://www.w3.org/2000/svg';
+let chromaSvgDefsEl = null;
+
+function getChromaSvgDefs() {
+  if (chromaSvgDefsEl && chromaSvgDefsEl.isConnected) return chromaSvgDefsEl;
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('width', '0');
+  svg.setAttribute('height', '0');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.style.cssText = 'position:fixed;left:-9999px;top:-9999px;pointer-events:none;';
+  const defs = document.createElementNS(SVG_NS, 'defs');
+  svg.appendChild(defs);
+  document.body.appendChild(svg);
+  chromaSvgDefsEl = defs;
+  return defs;
+}
+
+function buildAbsDiffTable(keyByte, samples = 65) {
+  const k = Math.max(0, Math.min(255, Number(keyByte) || 0)) / 255;
+  const vals = new Array(samples);
+  for (let i = 0; i < samples; i++) {
+    vals[i] = Math.abs(i / (samples - 1) - k).toFixed(4);
+  }
+  return vals.join(' ');
+}
+
+function syncIframeChromaFilter(sourceId, entry, p) {
+  const filterId = `rc-chroma-${String(sourceId).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  if (!p.chromaEnabled) {
+    if (entry.chromaKey !== 'off') {
+      entry.frame.style.filter = '';
+      const old = document.getElementById(filterId);
+      if (old) old.remove();
+      entry.chromaKey = 'off';
+    }
+    return;
+  }
+  const color = String(p.chromaColor || '#00ff00').toLowerCase();
+  const similarity = Number(p.chromaSimilarity ?? 85);
+  const smoothness = Math.max(1, Number(p.chromaSmoothness ?? 24));
+  const key = `${color}|${similarity}|${smoothness}`;
+  if (entry.chromaKey === key) return;
+
+  const rgb = parseHexRgb(color);
+  // L1 (Manhattan) distance in sRGB [0..3]; scale slider to match canvas chroma feel
+  const t = Math.max(0, similarity / 255) * 1.15;
+  const sm = Math.max(0.01, (smoothness / 255) * 1.15);
+  const slope = (1 / sm).toFixed(4);
+  const offset = (-t / sm).toFixed(4);
+
+  const defs = getChromaSvgDefs();
+  let filterEl = document.getElementById(filterId);
+  if (!filterEl) {
+    filterEl = document.createElementNS(SVG_NS, 'filter');
+    filterEl.setAttribute('id', filterId);
+    filterEl.setAttribute('color-interpolation-filters', 'sRGB');
+    filterEl.setAttribute('x', '0%');
+    filterEl.setAttribute('y', '0%');
+    filterEl.setAttribute('width', '100%');
+    filterEl.setAttribute('height', '100%');
+    defs.appendChild(filterEl);
+  }
+  filterEl.innerHTML =
+    `<feComponentTransfer in="SourceGraphic" result="diff">` +
+    `<feFuncR type="table" tableValues="${buildAbsDiffTable(rgb.r)}"/>` +
+    `<feFuncG type="table" tableValues="${buildAbsDiffTable(rgb.g)}"/>` +
+    `<feFuncB type="table" tableValues="${buildAbsDiffTable(rgb.b)}"/>` +
+    `<feFuncA type="identity"/>` +
+    `</feComponentTransfer>` +
+    `<feColorMatrix in="diff" type="matrix" values="` +
+    `0 0 0 0 0 ` +
+    `0 0 0 0 0 ` +
+    `0 0 0 0 0 ` +
+    `${slope} ${slope} ${slope} 0 ${offset}" result="alphaMask"/>` +
+    `<feComposite in="SourceGraphic" in2="alphaMask" operator="in"/>`;
+
+  entry.frame.style.filter = `url(#${filterId})`;
+  entry.chromaKey = key;
+}
+
+function removeIframeChromaFilter(sourceId) {
+  const filterId = `rc-chroma-${String(sourceId).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  const el = document.getElementById(filterId);
+  if (el) el.remove();
+}
+
 // Synchronize live positioned <iframe> overlays for Website URL sources (only when NOT captured to canvas)
 function syncWebsiteIframes() {
   const host = $('websiteLayerHost');
@@ -6663,7 +6763,7 @@ function syncWebsiteIframes() {
           // Opaque null origin (NO allow-same-origin) prevents any access to stream keys, cookies, or localStorage!
           frame.setAttribute('sandbox', 'allow-scripts allow-forms');
           frame.setAttribute('referrerpolicy', 'no-referrer');
-          frame.src = 'sandbox.html?v=20261231au';
+          frame.src = 'sandbox.html?v=20261231ba';
         } else {
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
           frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -6719,18 +6819,19 @@ function syncWebsiteIframes() {
         : p.shape === 'diamond' ? 'polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)'
         : p.shape === 'octagon' ? 'polygon(22% 0%, 78% 0%, 100% 22%, 100% 78%, 78% 100%, 22% 100%, 0% 78%, 0% 22%)'
         : '';
-      wrap.style.border = Number(p.borderWidth) > 0 ? `${Math.max(1, Math.round(Number(p.borderWidth) * 0.6))}px solid ${p.borderColor || p.accent || '#38bdf8'}` : 'none';
+      wrap.style.border = Number(p.borderWidth) > 0 && !p.chromaEnabled ? `${Math.max(1, Math.round(Number(p.borderWidth) * 0.6))}px solid ${p.borderColor || p.accent || '#38bdf8'}` : 'none';
       wrap.style.mixBlendMode = p.blendBg === 'screen' ? 'screen' : p.blendBg === 'multiply' ? 'multiply' : 'normal';
       wrap.classList.toggle('interactive', !!p.interactive);
       entry.frame.style.width = `${100 / zoom}%`;
       entry.frame.style.height = `${100 / zoom}%`;
       entry.frame.style.transform = `scale(${zoom})`;
-      entry.frame.style.filter = p.chromaEnabled ? 'contrast(1.06) saturate(1.05)' : '';
+      syncIframeChromaFilter(s.id, entry, p);
     }
   }
   for (const [id, entry] of websiteFrameEls.entries()) {
     if (!activeIds.has(id)) {
       try { entry.wrap.remove(); } catch (_) {}
+      removeIframeChromaFilter(id);
       websiteFrameEls.delete(id);
     }
   }

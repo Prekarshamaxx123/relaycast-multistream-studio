@@ -185,6 +185,30 @@
     }).join(', ');
   }
 
+  function buildStorageShim() {
+    // Opaque null-origin sandbox throws SecurityError on localStorage/sessionStorage.
+    // Provide an in-memory shim only when the native API throws so overlay animations never crash.
+    return `(function(){
+      function __makeMemStorage(){
+        var m = Object.create(null);
+        return {
+          getItem: function(k){ k = String(k); return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null; },
+          setItem: function(k, v){ m[String(k)] = String(v); },
+          removeItem: function(k){ delete m[String(k)]; },
+          clear: function(){ m = Object.create(null); },
+          key: function(i){ var ks = Object.keys(m); return i >= 0 && i < ks.length ? ks[i] : null; },
+          get length(){ return Object.keys(m).length; }
+        };
+      }
+      ['localStorage','sessionStorage'].forEach(function(name){
+        try { var s = window[name]; void s.length; }
+        catch(_) {
+          try { Object.defineProperty(window, name, { configurable: true, value: __makeMemStorage() }); } catch(__){}
+        }
+      });
+    })();`;
+  }
+
   function buildFetchShim(fileMap, entryDir) {
     // Only include non-HTML/CSS/JS or JSON/data assets + everything for dynamic fetch/XHR/img fallback
     const mapObj = {};
@@ -193,7 +217,7 @@
     }
     const serialized = JSON.stringify(mapObj).replace(/</g, '\\u003c');
     const dirJson = JSON.stringify(entryDir).replace(/</g, '\\u003c');
-    return `(function(){
+    return buildStorageShim() + `(function(){
       var __MAP=${serialized};
       var __BASE=${dirJson};
       function __norm(r){
@@ -276,7 +300,7 @@
         }
         return _origSetAttr.call(this, name, val);
       };
-      // Intercept CSSStyleDeclaration.setProperty + MutationObserver for dynamic style.backgroundImage / url(...) swaps
+      // Intercept CSSStyleDeclaration.setProperty + background/backgroundImage setters + MutationObserver
       function __rewriteStyleUrls(val){
         if(typeof val!=='string' || val.indexOf('url(')<0) return val;
         return val.replace(/url\\(\\s*(['"]?)([^'")]+)\\1\\s*\\)/gi, function(full,q,ref){
@@ -284,27 +308,71 @@
           return hit ? 'url("'+hit.d+'")' : full;
         });
       }
-      if(window.CSSStyleDeclaration && CSSStyleDeclaration.prototype && typeof CSSStyleDeclaration.prototype.setProperty==='function'){
+      if(window.CSSStyleDeclaration && CSSStyleDeclaration.prototype){
         var _origSetProp=CSSStyleDeclaration.prototype.setProperty;
-        CSSStyleDeclaration.prototype.setProperty=function(prop,val,prio){
-          return _origSetProp.call(this, prop, __rewriteStyleUrls(val), prio);
-        };
+        if(typeof _origSetProp==='function'){
+          CSSStyleDeclaration.prototype.setProperty=function(prop,val,prio){
+            return _origSetProp.call(this, prop, __rewriteStyleUrls(val), prio);
+          };
+        }
+        ['backgroundImage','background','listStyleImage','maskImage','borderImageSource'].forEach(function(prop){
+          try{
+            var pd=Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, prop);
+            if(pd && pd.set){
+              Object.defineProperty(CSSStyleDeclaration.prototype, prop, {
+                configurable:true, enumerable:pd.enumerable, get:pd.get,
+                set:function(v){ return pd.set.call(this, __rewriteStyleUrls(v)); }
+              });
+            }
+          }catch(_){}
+        });
+      }
+      function __patchElAttrs(el){
+        if(!el || !el.getAttribute) return;
+        var st=el.getAttribute('style');
+        if(st && st.indexOf('url(')>=0){
+          var ns=__rewriteStyleUrls(st);
+          if(ns!==st) _origSetAttr.call(el,'style',ns);
+        }
+        var tag=String(el.tagName||'').toLowerCase();
+        if(tag==='img'||tag==='source'||tag==='video'||tag==='audio'){
+          var src=el.getAttribute('src');
+          if(src){ var nr=__resolveAttr(src); if(nr!==src) _origSetAttr.call(el,'src',nr); }
+        }
+        if(tag==='video'){
+          var ps=el.getAttribute('poster');
+          if(ps){ var np=__resolveAttr(ps); if(np!==ps) _origSetAttr.call(el,'poster',np); }
+        }
+        if(tag==='image'||tag==='use'){
+          var hf=el.getAttribute('href');
+          if(hf){ var nh=__resolveAttr(hf); if(nh!==hf) _origSetAttr.call(el,'href',nh); }
+        }
+      }
+      function __patchSubtree(node){
+        if(!node || node.nodeType!==1) return;
+        __patchElAttrs(node);
+        if(node.querySelectorAll){
+          node.querySelectorAll('[style],img[src],source[src],video[src],video[poster],audio[src],image[href],use[href]').forEach(__patchElAttrs);
+        }
       }
       if(typeof MutationObserver==='function'){
         var _mo=new MutationObserver(function(muts){
           for(var i=0;i<muts.length;i++){
-            var el=muts[i].target;
-            if(!el || !el.getAttribute) continue;
-            var a=muts[i].attributeName;
-            if(a==='style'){
-              var cur=el.getAttribute('style')||'';
-              var next=__rewriteStyleUrls(cur);
-              if(next!==cur) _origSetAttr.call(el,'style',next);
+            var m=muts[i];
+            if(m.type==='attributes'){
+              __patchElAttrs(m.target);
+            } else if(m.type==='childList' && m.addedNodes){
+              for(var j=0;j<m.addedNodes.length;j++) __patchSubtree(m.addedNodes[j]);
             }
           }
         });
+        try{
+          if(document.documentElement) _mo.observe(document.documentElement,{attributes:true,attributeFilter:['style','src','poster','href'],childList:true,subtree:true});
+        }catch(_){}
         document.addEventListener('DOMContentLoaded',function(){
-          if(document.documentElement) _mo.observe(document.documentElement,{attributes:true,attributeFilter:['style'],subtree:true});
+          try{
+            if(document.documentElement) _mo.observe(document.documentElement,{attributes:true,attributeFilter:['style','src','poster','href'],childList:true,subtree:true});
+          }catch(_){}
         });
       }
     })();`;
@@ -415,8 +483,16 @@
         if (type === 'module') {
           replacement.setAttribute('src', buildModuleDataUrl(key, fileMap, moduleUrlCache));
         } else {
-          // Inline classic JS preserves exact synchronous execution order
-          replacement.textContent = asset.text.replace(/<\/script/gi, '<\\/script');
+          // Inline classic JS preserves exact synchronous execution order;
+          // if original script had defer, delay execution until DOMContentLoaded so DOM elements exist.
+          const isDefer = sc.hasAttribute('defer');
+          const safeCode = asset.text.replace(/<\/script/gi, '<\\/script');
+          if (isDefer) {
+            replacement.removeAttribute('defer');
+            replacement.textContent = `(function(){var __run=function(){\n${safeCode}\n};if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',__run);}else{__run();}})();`;
+          } else {
+            replacement.textContent = safeCode;
+          }
         }
         sc.replaceWith(replacement);
       } else if (type === 'module' && sc.textContent) {
@@ -424,13 +500,11 @@
       }
     });
 
-    // Inject fetch / XHR local bundle resolver at the very top of <head>
-    if (fileMap.size > 0) {
-      const head = doc.head || doc.insertBefore(doc.createElement('head'), doc.body);
-      const shim = doc.createElement('script');
-      shim.textContent = buildFetchShim(fileMap, baseDir);
-      head.insertBefore(shim, head.firstChild);
-    }
+    // Inject storage shim (+ fetch / XHR / dynamic asset resolver) at the very top of <head>
+    const head = doc.head || doc.insertBefore(doc.createElement('head'), doc.body);
+    const shim = doc.createElement('script');
+    shim.textContent = fileMap.size > 0 ? buildFetchShim(fileMap, baseDir) : buildStorageShim();
+    head.insertBefore(shim, head.firstChild);
 
     const finalHtml = '<!doctype html>\n' + doc.documentElement.outerHTML;
     document.open();
