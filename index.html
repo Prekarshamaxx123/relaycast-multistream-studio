@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'self'; form-action 'self';" />
+  <meta name="referrer" content="no-referrer" />
+  <title>RelayCast — Free Self-Hosted Multistream Studio &amp; RTMP VPS Relay</title>
+  <meta name="description" content="Stream once from low-upload home internet to your Oracle Free VPS and multistream to YouTube, Facebook, Twitch &amp; custom RTMP/RTMPS platforms. Local-only keys, adaptive quality, OBS overlay widgets." />
+  <meta name="keywords" content="multistream, rtmp relay, self-hosted restream, streamyard alternative, oracle free vps livestream, obs multistream, adaptive bitrate, youtube facebook multistream" />
+  <meta property="og:title" content="RelayCast — Self-Hosted Multistream Studio &amp; VPS Relay" />
+  <meta property="og:description" content="1× upload from home to your VPS → multistream to multiple platforms simultaneously with local-only browser key storage and auto-adjusting quality." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://prekarshamaxx123.github.io/relaycast-multistream-studio/" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="RelayCast — Multistream Studio &amp; VPS Relay" />
+  <meta name="twitter:description" content="Free self-hosted multistream studio &amp; VPS RTMP relay with browser localStorage keys and OBS widget support." />
+  <link rel="canonical" href="https://prekarshamaxx123.github.io/relaycast-multistream-studio/" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <div class="brand-name">RelayCast</div>
+        <div class="brand-sub">1× Upload → Multi-Platform VPS Relay</div>
+      </div>
+    </div>
+
+    <div class="status-strip">
+      <div class="pill" id="vpsStatusPill" title="VPS Connection">
+        <span class="dot"></span>
+        <span id="vpsStatusText">VPS Disconnected</span>
+      </div>
+      <div class="pill" id="qualityPill" title="Auto Adaptive Quality">
+        <span class="label">Quality:</span>
+        <strong id="qualityText">Auto (720p30)</strong>
+      </div>
+      <div class="pill" id="bitratePill" title="Measured Upload Bitrate">
+        <span class="label">Upload:</span>
+        <strong id="bitrateText">0 kbps</strong>
+      </div>
+      <div class="pill live-pill hidden" id="liveTimerPill">
+        <span class="dot live"></span>
+        <strong id="liveTimerText">LIVE 00:00</strong>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <button class="btn btn-primary" id="goLiveBtn" disabled>Go Live</button>
+      <button class="btn btn-danger hidden" id="stopLiveBtn">Stop Live</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="studio">Studio</button>
+    <button class="tab" data-tab="destinations">Destinations (<span id="destCount">0</span>)</button>
+    <button class="tab" data-tab="vps">VPS Connect</button>
+    <button class="tab" data-tab="obs">OBS &amp; Widgets</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB: STUDIO -->
+    <section class="panel active" id="tab-studio">
+      <div class="studio-grid">
+        <div class="stage-col">
+          <div class="canvas-wrap">
+            <canvas id="stageCanvas" width="1280" height="720"></canvas>
+            <div class="stage-badge" id="stageBadge">PREVIEW</div>
+          </div>
+
+          <div class="control-bar">
+            <div class="control-group">
+              <button class="btn btn-sm" id="toggleCamBtn">Start Camera</button>
+              <button class="btn btn-sm" id="toggleMicBtn">Mic: Off</button>
+              <button class="btn btn-sm" id="toggleScreenBtn">Share Screen</button>
+            </div>
+            <div class="control-group">
+              <label class="inline-label">Layout
+                <select id="layoutSelect">
+                  <option value="cam">Camera Full</option>
+                  <option value="screen">Screen Full</option>
+                  <option value="pip" selected>Screen + Cam PiP</option>
+                  <option value="split">Side by Side</option>
+                </select>
+              </label>
+              <label class="inline-label">Mode
+                <select id="streamModeSelect">
+                  <option value="browser" selected>Browser Studio</option>
+                  <option value="obs">OBS → VPS Relay</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="meter-row">
+            <span class="meter-label">Mic</span>
+            <div class="meter-track"><div class="meter-fill" id="audioMeterFill"></div></div>
+            <label class="inline-label">Quality
+              <select id="qualityModeSelect">
+                <option value="auto" selected>Auto (Adaptive 360p–720p)</option>
+                <option value="1080p30">Manual 1080p30 (4.2 Mbps)</option>
+                <option value="720p30">Manual 720p30 (3.0 Mbps)</option>
+                <option value="540p30">Manual 540p30 (2.0 Mbps)</option>
+                <option value="480p30">Manual 480p30 (1.2 Mbps)</option>
+                <option value="360p24">Manual 360p24 (700 kbps)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="hint-bar" id="studioHint">
+            All stream keys stay strictly in your browser <code>localStorage</code>. Auto-quality adjusts between 360p and 720p to protect 4–5 Mbps home connections.
+          </div>
+        </div>
+
+        <aside class="side-col">
+          <div class="card">
+            <h3>Active Destinations</h3>
+            <div id="quickDestinations" class="quick-list"></div>
+            <button class="btn btn-sm btn-ghost full" data-goto="destinations">Manage RTMP Keys</button>
+          </div>
+
+          <div class="card">
+            <h3>Live Overlay (Canvas + OBS)</h3>
+            <label class="field">
+              <span>Banner / Lower-Third Title</span>
+              <input type="text" id="overlayTitle" placeholder="e.g. Live Coding Session" />
+            </label>
+            <label class="field">
+              <span>Subtitle / Handle</span>
+              <input type="text" id="overlaySubtitle" placeholder="e.g. @yourchannel" />
+            </label>
+            <label class="field">
+              <span>Scrolling Ticker</span>
+              <input type="text" id="overlayTicker" placeholder="e.g. Subscribe & drop your questions in chat!" />
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="overlayEnabled" checked />
+              <span>Show Lower-Third Overlay</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="liveBadgeEnabled" checked />
+              <span>Show LIVE Badge</span>
+            </label>
+            <button class="btn btn-sm btn-ghost full" id="syncWidgetBtn">Push to OBS Widget</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB: DESTINATIONS -->
+    <section class="panel" id="tab-destinations">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>RTMP / RTMPS Destinations</h2>
+            <p class="muted">Saved locally in your browser only — never stored on the VPS disk.</p>
+          </div>
+          <div class="row-gap">
+            <button class="btn btn-sm btn-ghost" id="exportBtn">Export JSON</button>
+            <label class="btn btn-sm btn-ghost file-btn">
+              Import JSON
+              <input type="file" id="importInput" accept="application/json" hidden />
+            </label>
+          </div>
+        </div>
+
+        <form id="addDestForm" class="dest-form">
+          <label class="field">
+            <span>Platform Preset</span>
+            <select id="destPreset">
+              <option value="youtube">YouTube Live</option>
+              <option value="facebook">Facebook Live</option>
+              <option value="twitch">Twitch</option>
+              <option value="kick">Kick</option>
+              <option value="tiktok">TikTok Live (if RTMP enabled)</option>
+              <option value="custom">Custom RTMP / RTMPS</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Display Name</span>
+            <input type="text" id="destName" placeholder="My YouTube Channel" required />
+          </label>
+          <label class="field">
+            <span>RTMP / RTMPS Server URL</span>
+            <input type="text" id="destServer" value="rtmp://a.rtmp.youtube.com/live2" required />
+          </label>
+          <label class="field">
+            <span>Stream Key</span>
+            <input type="password" id="destKey" placeholder="Paste stream key" required />
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save Destination</button>
+          </div>
+        </form>
+
+        <div id="destinationsList" class="dest-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB: VPS CONNECT -->
+    <section class="panel" id="tab-vps">
+      <div class="two-col">
+        <div class="card">
+          <h2>Connect Your Oracle Free VPS</h2>
+          <p class="muted">Run the installer on your VPS (works on both ARM Ampere &amp; AMD x86). Paste the generated HTTPS URL and Pairing Code below.</p>
+
+          <form id="pairForm" class="stack">
+            <label class="field">
+              <span>VPS HTTPS URL</span>
+              <input type="url" id="vpsUrlInput" placeholder="https://xxxx-xxxx.trycloudflare.com" required />
+            </label>
+            <label class="field">
+              <span>Pairing Code</span>
+              <input type="text" id="vpsCodeInput" placeholder="RC-XXXX-XXXX-XXXX" required />
+            </label>
+            <div class="row-gap">
+              <button type="submit" class="btn btn-primary">Connect &amp; Pair</button>
+              <button type="button" class="btn btn-ghost" id="disconnectVpsBtn">Disconnect</button>
+            </div>
+          </form>
+
+          <div class="vps-meta" id="vpsMetaBox">
+            <p class="muted">Not connected yet.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>One-Command VPS Setup</h2>
+          <p class="muted">SSH into your Oracle Free VPS and run:</p>
+          <pre class="code-box" id="vpsInstallCmd">git clone https://github.com/Prekarshamaxx123/relaycast-multistream-studio.git relaycast
+cd relaycast/vps
+bash install.sh</pre>
+          <button class="btn btn-sm btn-ghost" id="copyInstallBtn">Copy Command</button>
+
+          <div class="divider"></div>
+          <h3>Adaptive Quality Details</h3>
+          <ul class="bullet-list">
+            <li><strong>Auto mode</strong> starts at <strong>720p30 (~3.0 Mbps)</strong> — ideal for a 4–5 Mbps home upload.</li>
+            <li>If network congestion or send backpressure rises, it drops smoothly to <strong>540p → 480p → 360p</strong>.</li>
+            <li>When stable, it steps back up gradually without flickering.</li>
+            <li>Your VPS uses 40 Mbps upload to fan out to multiple platforms at once.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: OBS & WIDGETS -->
+    <section class="panel" id="tab-obs">
+      <div class="two-col">
+        <div class="card">
+          <h2>OBS → VPS Relay Mode</h2>
+          <p class="muted">Send a single stream from OBS to your VPS. The VPS relays it to all enabled platforms using <code>-c copy</code> (near-zero CPU usage).</p>
+
+          <label class="field">
+            <span>OBS Server (RTMP)</span>
+            <input type="text" id="obsServerField" readonly value="Connect VPS first..." />
+          </label>
+          <label class="field">
+            <span>OBS Stream Key</span>
+            <input type="text" id="obsKeyField" readonly value="Connect VPS first..." />
+          </label>
+          <div class="row-gap">
+            <button class="btn btn-sm btn-ghost" id="copyObsServerBtn">Copy Server</button>
+            <button class="btn btn-sm btn-ghost" id="copyObsKeyBtn">Copy Key</button>
+          </div>
+          <p class="muted small">Note: Open TCP port <code>1935</code> in Oracle Cloud Security List + VPS firewall (`ufw`/`iptables`) to use OBS RTMP ingest.</p>
+        </div>
+
+        <div class="card">
+          <h2>OBS Browser Source Overlay Widget</h2>
+          <p class="muted">Add this transparent HTML overlay as a <strong>Browser Source</strong> (1280×720) in OBS. Changes in the Studio tab sync live in the same browser or via URL parameters.</p>
+          <label class="field">
+            <span>Widget URL</span>
+            <input type="text" id="widgetUrlField" readonly />
+          </label>
+          <div class="row-gap">
+            <button class="btn btn-sm btn-primary" id="copyWidgetUrlBtn">Copy Widget URL</button>
+            <a class="btn btn-sm btn-ghost" id="openWidgetLink" href="widget.html" target="_blank" rel="noopener">Preview Widget</a>
+          </div>
+
+          <div class="divider"></div>
+          <h3>Custom Browser Widget Bookmarks</h3>
+          <p class="muted small">Save Streamlabs/StreamElements alerts, chat overlays, or custom plugin URLs locally for quick OBS setup.</p>
+          <form id="addWidgetForm" class="row-gap wrap">
+            <input type="text" id="customWidgetName" placeholder="Alerts Box" required />
+            <input type="url" id="customWidgetUrl" placeholder="https://streamlabs.com/..." required />
+            <button type="submit" class="btn btn-sm btn-primary">Add</button>
+          </form>
+          <div id="customWidgetsList" class="dest-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

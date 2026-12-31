@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; base-uri 'self';" />
+  <meta name="referrer" content="no-referrer" />
+  <title>RelayCast OBS Overlay Widget</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    .live-badge {
+      position: fixed;
+      top: 24px;
+      right: 28px;
+      padding: 6px 14px;
+      background: #ef4444;
+      color: #fff;
+      border-radius: 6px;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      box-shadow: 0 4px 16px rgba(239, 68, 68, 0.5);
+    }
+    .lower-third {
+      position: fixed;
+      left: 32px;
+      bottom: 64px;
+      min-width: 320px;
+      max-width: 580px;
+      padding: 12px 22px 12px 20px;
+      background: rgba(11, 14, 20, 0.85);
+      border-left: 6px solid #6366f1;
+      border-radius: 0 10px 10px 0;
+      color: #f8fafc;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    }
+    .lower-third .title {
+      font-size: 26px;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+    .lower-third .subtitle {
+      font-size: 17px;
+      color: #a5b4fc;
+      margin-top: 2px;
+    }
+    .ticker {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 42px;
+      background: rgba(11, 14, 20, 0.9);
+      color: #e6edf7;
+      display: flex;
+      align-items: center;
+      overflow: hidden;
+      white-space: nowrap;
+      font-size: 17px;
+      font-weight: 500;
+    }
+    .ticker-inner {
+      display: inline-block;
+      padding-left: 100%;
+      animation: scroll 22s linear infinite;
+    }
+    @keyframes scroll {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-100%); }
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="live-badge hidden" id="liveBadge">● LIVE</div>
+  <div class="lower-third" id="lowerThird">
+    <div class="title" id="title">Live with RelayCast</div>
+    <div class="subtitle" id="subtitle">@yourchannel</div>
+  </div>
+  <div class="ticker" id="tickerBar">
+    <div class="ticker-inner" id="tickerText">Streaming via RelayCast</div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    function applyState(overlay, isLive) {
+      const show = overlay.enabled !== false;
+      $('lowerThird').classList.toggle('hidden', !show || (!overlay.title && !overlay.subtitle));
+      $('title').textContent = overlay.title || '';
+      $('subtitle').textContent = overlay.subtitle || '';
+      $('tickerBar').classList.toggle('hidden', !show || !overlay.ticker);
+      $('tickerText').textContent = overlay.ticker || '';
+      $('liveBadge').classList.toggle('hidden', !(overlay.liveBadge && isLive));
+    }
+
+    function loadFromHash() {
+      const raw = window.location.hash.replace(/^#/, '');
+      if (!raw) return;
+      const p = new URLSearchParams(raw);
+      applyState({
+        title: p.get('title') || '',
+        subtitle: p.get('subtitle') || '',
+        ticker: p.get('ticker') || '',
+        enabled: p.get('show') !== '0',
+        liveBadge: true,
+      }, p.get('live') === '1');
+    }
+
+    loadFromHash();
+    window.addEventListener('hashchange', loadFromHash);
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('relaycast_widget');
+      ch.onmessage = (ev) => {
+        if (ev.data && ev.data.type === 'overlay') {
+          applyState(ev.data.overlay || {}, !!ev.data.live);
+        }
+      };
+    }
+  </script>
+</body>
+</html>
