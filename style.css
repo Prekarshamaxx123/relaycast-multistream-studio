@@ -1308,8 +1308,8 @@ input:focus, select:focus { border-color: var(--accent); }
   transform-origin: center center;
 }
 .website-embed-wrap.interactive { pointer-events: auto; }
-.canvas-wrap.dragging-source .website-embed-wrap.interactive,
-.canvas-wrap.picking-chroma .website-embed-wrap.interactive { pointer-events: none !important; }
+.canvas-wrap.dragging-source .website-embed-wrap,
+.canvas-wrap.picking-chroma .website-embed-wrap { pointer-events: none !important; }
 .website-embed-wrap.selected-src {
   box-shadow: 0 0 0 2px #38bdf8;
 }

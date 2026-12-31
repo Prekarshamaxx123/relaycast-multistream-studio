@@ -195,7 +195,7 @@ function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
         const entry = websiteFrameEls.get(s.id);
         if (entry && localHtmlCache.has(p.localHtmlId)) {
           entry.bundle = localHtmlCache.get(p.localHtmlId);
-          entry.frame.src = `sandbox.html?v=20261231bi&r=${Date.now()}`;
+          entry.frame.src = `sandbox.html?v=20261231bj&r=${Date.now()}`;
           showToast('Reloaded local HTML bundle!', 'info');
         }
       });
@@ -3570,7 +3570,7 @@ canvas.addEventListener('pointerdown', (ev) => {
     dragState = { mode: 'resize', sourceId: cur.id, startX: pt.x, startY: pt.y, origX: cur.x, origY: cur.y, origW: cur.w, origH: cur.h };
     canvas.classList.add('dragging');
     $('canvasWrap')?.classList.add('dragging-source');
-    canvas.setPointerCapture(ev.pointerId);
+    try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
     return;
   }
   for (let i = sc.sources.length - 1; i >= 0; i--) {
@@ -3581,7 +3581,7 @@ canvas.addEventListener('pointerdown', (ev) => {
       dragState = { mode: 'move', sourceId: s.id, startX: pt.x, startY: pt.y, origX: s.x, origY: s.y, origW: s.w, origH: s.h };
       canvas.classList.add('dragging');
       $('canvasWrap')?.classList.add('dragging-source');
-      canvas.setPointerCapture(ev.pointerId);
+      try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
       renderSources();
       renderInspector();
       openCategory('inspector');
@@ -3603,6 +3603,29 @@ window.addEventListener('keydown', (ev) => {
     renderInspector();
     showToast('Color picking cancelled.', 'info');
   }
+});
+window.addEventListener('pointermove', (ev) => {
+  if (!dragState) return;
+  const s = selectedSource();
+  if (!s || s.id !== dragState.sourceId) return;
+  const pt = canvasCoords(ev);
+  if (dragState.mode === 'move') {
+    let nx = Math.round(dragState.origX + pt.x - dragState.startX);
+    let ny = Math.round(dragState.origY + pt.y - dragState.startY);
+    const midX = nx + s.w / 2;
+    const midY = ny + s.h / 2;
+    snapGuideX = Math.abs(midX - BASE_W / 2) <= 10;
+    snapGuideY = Math.abs(midY - BASE_H / 2) <= 10;
+    if (snapGuideX) nx = Math.round(BASE_W / 2 - s.w / 2);
+    if (snapGuideY) ny = Math.round(BASE_H / 2 - s.h / 2);
+    s.x = nx;
+    s.y = ny;
+  } else {
+    snapGuideX = false; snapGuideY = false;
+    s.w = Math.max(40, Math.round(dragState.origW + pt.x - dragState.startX));
+    s.h = Math.max(30, Math.round(dragState.origH + pt.y - dragState.startY));
+  }
+  syncInspectorCoords(s);
 });
 canvas.addEventListener('pointermove', (ev) => {
   if (pickingChromaForSourceId) {
@@ -3632,27 +3655,6 @@ canvas.addEventListener('pointermove', (ev) => {
     window.RelayCastOverlays.extendStroke(pt.x, pt.y);
     return;
   }
-  if (!dragState) return;
-  const s = selectedSource();
-  if (!s || s.id !== dragState.sourceId) return;
-  const pt = canvasCoords(ev);
-  if (dragState.mode === 'move') {
-    let nx = Math.round(dragState.origX + pt.x - dragState.startX);
-    let ny = Math.round(dragState.origY + pt.y - dragState.startY);
-    const midX = nx + s.w / 2;
-    const midY = ny + s.h / 2;
-    snapGuideX = Math.abs(midX - BASE_W / 2) <= 10;
-    snapGuideY = Math.abs(midY - BASE_H / 2) <= 10;
-    if (snapGuideX) nx = Math.round(BASE_W / 2 - s.w / 2);
-    if (snapGuideY) ny = Math.round(BASE_H / 2 - s.h / 2);
-    s.x = nx;
-    s.y = ny;
-  } else {
-    snapGuideX = false; snapGuideY = false;
-    s.w = Math.max(40, Math.round(dragState.origW + pt.x - dragState.startX));
-    s.h = Math.max(30, Math.round(dragState.origH + pt.y - dragState.startY));
-  }
-  syncInspectorCoords(s);
 });
 function endCanvasDrag() {
   if (drawingNow) { drawingNow = false; }
@@ -5026,7 +5028,7 @@ function renderInspector() {
       if (!entry) return;
       if (p.localHtmlId && localHtmlCache.has(p.localHtmlId)) {
         entry.bundle = localHtmlCache.get(p.localHtmlId);
-        entry.frame.src = `sandbox.html?v=20261231bi&r=${Date.now()}`;
+        entry.frame.src = `sandbox.html?v=20261231bj&r=${Date.now()}`;
         showToast('Reloaded local HTML bundle!', 'info');
       } else if (p.url && isSafeHttpUrl(p.url)) {
         entry.frame.src = p.url;
@@ -6833,7 +6835,7 @@ function syncWebsiteIframes() {
           // properly renders SVG chroma filters, animations, and images without blanking.
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
           frame.setAttribute('referrerpolicy', 'no-referrer');
-          frame.src = 'sandbox.html?v=20261231bi';
+          frame.src = 'sandbox.html?v=20261231bj';
         } else {
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
           frame.setAttribute('referrerpolicy', 'no-referrer');
