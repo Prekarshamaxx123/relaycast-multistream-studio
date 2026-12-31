@@ -8,6 +8,7 @@
 
 const STORAGE_KEY = 'relaycast_state_v2';
 const LEGACY_KEY = 'relaycast_state_v1';
+const PREVIEW_SCALE = 1.5; // Render preview at native Full HD (1920x1080 / 1080x1920) while keeping 1280x720 coordinates
 let BASE_W = 1280;
 let BASE_H = 720;
 let drawModeOn = false;
@@ -194,7 +195,7 @@ function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
         const entry = websiteFrameEls.get(s.id);
         if (entry && localHtmlCache.has(p.localHtmlId)) {
           entry.bundle = localHtmlCache.get(p.localHtmlId);
-          entry.frame.src = `sandbox.html?v=20261231bh&r=${Date.now()}`;
+          entry.frame.src = `sandbox.html?v=20261231bi&r=${Date.now()}`;
           showToast('Reloaded local HTML bundle!', 'info');
         }
       });
@@ -756,9 +757,9 @@ function parseHexRgb(hex) {
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 function getChromaKeyedCanvas(mediaEl, keyHex = '#00ff00', similarity = 85, smoothness = 24) {
-  const vw = mediaEl.videoWidth || mediaEl.naturalWidth || 640;
-  const vh = mediaEl.videoHeight || mediaEl.naturalHeight || 360;
-  const scale = Math.min(1, 640 / vw);
+  const vw = mediaEl.videoWidth || mediaEl.naturalWidth || 1280;
+  const vh = mediaEl.videoHeight || mediaEl.naturalHeight || 720;
+  const scale = Math.min(1, 1920 / vw);
   const tw = Math.max(16, Math.round(vw * scale));
   const th = Math.max(16, Math.round(vh * scale));
   if (chromaCanvas.width !== tw || chromaCanvas.height !== th) {
@@ -3056,7 +3057,7 @@ function renderStage() {
   }
   const overlayCanvas = $('stageOverlayCanvas');
   const overlayCtx = overlayCanvas ? overlayCanvas.getContext('2d') : null;
-  if (overlayCtx) overlayCtx.clearRect(0, 0, BASE_W, BASE_H);
+  if (overlayCtx) overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
 
   if (previewFailover) {
     renderFailoverPreview();
@@ -3156,8 +3157,13 @@ function renderStage() {
   // so source layer order (↑ / ↓) works visually across BOTH canvas sources and HTML/URL iframes.
   if (!live.active && !previewFailover && !previewTemplateScene && scForLayers && overlayCtx && firstIframeIdx >= 0) {
     const baseCtx = ctx;
+    const osx = overlayCanvas.width / BASE_W, osy = overlayCanvas.height / BASE_H;
     try {
       ctx = overlayCtx;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.scale(osx, osy);
       for (let i = firstIframeIdx + 1; i < scForLayers.sources.length; i++) {
         const s = scForLayers.sources[i];
         if (!s.visible || s.type === 'website' || s.type === 'widget') continue;
@@ -3176,6 +3182,7 @@ function renderStage() {
           }
         }
       }
+      ctx.restore();
     } finally {
       ctx = baseCtx;
     }
@@ -3812,15 +3819,13 @@ function renderSources() {
     });
   }
   const query = ($('sourcesSearchInput')?.value || '').trim().toLowerCase();
-  let draggingLayerId = null;
   for (let i = sc.sources.length - 1; i >= 0; i--) {
     const s = sc.sources[i];
     if (query && !String(s.name || '').toLowerCase().includes(query) && !String(s.type || '').toLowerCase().includes(query) && !String(s.group || '').toLowerCase().includes(query)) continue;
     const el = document.createElement('div');
     el.className = `dock-item ${s.id === selectedSourceId ? 'active' : ''}`;
-    el.draggable = true;
     el.dataset.srcId = s.id;
-    el.title = 'Drag to reorder layer';
+    el.title = 'Drag up/down to reorder layer';
     const grpTag = s.group ? `<span class="tiny muted" style="margin-left:4px;">[${escapeHtml(s.group)}]</span>` : '';
     el.innerHTML = `
       <div class="dock-item-main">
@@ -3835,53 +3840,62 @@ function renderSources() {
         <button class="icon-btn" title="Delete" data-del-src="${s.id}">${ICONS.trash}</button>
       </div>
     `;
-    el.addEventListener('dragstart', (ev) => {
-      if (ev.target.closest('button') || ev.target.closest('input')) { ev.preventDefault(); return; }
-      draggingLayerId = s.id;
-      el.classList.add('dragging-layer');
-      try {
-        ev.dataTransfer.effectAllowed = 'move';
-        ev.dataTransfer.setData('text/plain', s.id);
-      } catch (_) {}
-    });
-    el.addEventListener('dragend', () => {
-      draggingLayerId = null;
-      list.querySelectorAll('.dragging-layer, .drop-above, .drop-below').forEach((n) => {
-        n.classList.remove('dragging-layer', 'drop-above', 'drop-below');
-      });
-    });
-    el.addEventListener('dragover', (ev) => {
-      if (!draggingLayerId || draggingLayerId === s.id) return;
-      ev.preventDefault();
-      try { ev.dataTransfer.dropEffect = 'move'; } catch (_) {}
-      const rect = el.getBoundingClientRect();
-      const above = ev.clientY < rect.top + rect.height / 2;
-      el.classList.toggle('drop-above', above);
-      el.classList.toggle('drop-below', !above);
-    });
-    el.addEventListener('dragleave', () => {
-      el.classList.remove('drop-above', 'drop-below');
-    });
-    el.addEventListener('drop', (ev) => {
-      ev.preventDefault();
-      const fromId = draggingLayerId || ev.dataTransfer?.getData('text/plain');
-      el.classList.remove('drop-above', 'drop-below');
-      if (!fromId || fromId === s.id) return;
-      const fromIdx = sc.sources.findIndex((x) => x.id === fromId);
-      if (fromIdx < 0) return;
-      const rect = el.getBoundingClientRect();
-      const above = ev.clientY < rect.top + rect.height / 2;
-      const [moved] = sc.sources.splice(fromIdx, 1);
-      const targetIdx = sc.sources.findIndex((x) => x.id === s.id);
-      if (targetIdx < 0) { sc.sources.splice(fromIdx, 0, moved); return; }
-      // Sources list is rendered top=highest index, bottom=lowest index
-      const insertIdx = above ? targetIdx + 1 : targetIdx;
-      sc.sources.splice(insertIdx, 0, moved);
-      selectedSourceId = moved.id;
-      draggingLayerId = null;
-      saveState();
-      renderSources();
-      renderInspector();
+    // Reliable pointer-based drag-and-drop (works on all browsers, Linux Wayland, and touch)
+    el.addEventListener('pointerdown', (downEv) => {
+      if (downEv.button !== 0 && downEv.pointerType === 'mouse') return;
+      if (downEv.target.closest('button') || downEv.target.closest('input')) return;
+      const startY = downEv.clientY;
+      const startX = downEv.clientX;
+      let started = false;
+      let dropTarget = null;
+      let dropAbove = false;
+      const clearMarks = () => {
+        list.querySelectorAll('.dragging-layer, .drop-above, .drop-below').forEach((n) => {
+          n.classList.remove('dragging-layer', 'drop-above', 'drop-below');
+        });
+      };
+      const onMove = (moveEv) => {
+        const dist = Math.hypot(moveEv.clientX - startX, moveEv.clientY - startY);
+        if (!started) {
+          if (dist < 6) return;
+          started = true;
+          el.classList.add('dragging-layer');
+        }
+        moveEv.preventDefault();
+        list.querySelectorAll('.drop-above, .drop-below').forEach((n) => n.classList.remove('drop-above', 'drop-below'));
+        const hit = document.elementFromPoint(moveEv.clientX, moveEv.clientY)?.closest('.dock-item[data-src-id]');
+        if (hit && hit !== el && list.contains(hit)) {
+          const rect = hit.getBoundingClientRect();
+          dropAbove = moveEv.clientY < rect.top + rect.height / 2;
+          dropTarget = hit;
+          hit.classList.add(dropAbove ? 'drop-above' : 'drop-below');
+        } else {
+          dropTarget = null;
+        }
+      };
+      const onEnd = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
+        clearMarks();
+        if (!started || !dropTarget) return;
+        const toId = dropTarget.dataset.srcId;
+        const fromIdx = sc.sources.findIndex((x) => x.id === s.id);
+        if (fromIdx < 0 || !toId || toId === s.id) return;
+        const [moved] = sc.sources.splice(fromIdx, 1);
+        const targetIdx = sc.sources.findIndex((x) => x.id === toId);
+        if (targetIdx < 0) { sc.sources.splice(fromIdx, 0, moved); return; }
+        // Sources list is rendered top=highest index, bottom=lowest index
+        const insertIdx = dropAbove ? targetIdx + 1 : targetIdx;
+        sc.sources.splice(insertIdx, 0, moved);
+        selectedSourceId = moved.id;
+        saveState();
+        renderSources();
+        renderInspector();
+      };
+      window.addEventListener('pointermove', onMove, { passive: false });
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
     });
     el.addEventListener('click', (e) => {
       if (e.target.closest('button') || e.target.closest('input')) return;
@@ -5012,7 +5026,7 @@ function renderInspector() {
       if (!entry) return;
       if (p.localHtmlId && localHtmlCache.has(p.localHtmlId)) {
         entry.bundle = localHtmlCache.get(p.localHtmlId);
-        entry.frame.src = `sandbox.html?v=20261231bh&r=${Date.now()}`;
+        entry.frame.src = `sandbox.html?v=20261231bi&r=${Date.now()}`;
         showToast('Reloaded local HTML bundle!', 'info');
       } else if (p.url && isSafeHttpUrl(p.url)) {
         entry.frame.src = p.url;
@@ -5754,7 +5768,7 @@ async function toggleScreen() {
   if (!navigator.mediaDevices?.getDisplayMedia) return showToast('Screen share unavailable in this browser.', 'err');
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } },
+      video: { width: { ideal: 1920, max: 3840 }, height: { ideal: 1080, max: 2160 }, frameRate: { ideal: 60, max: 60 } },
       audio: true,
     });
     const vTrack = stream.getVideoTracks()[0];
@@ -6370,7 +6384,8 @@ async function stopLive() {
   live.targetStatuses.clear();
   $('goLiveBtn').classList.remove('hidden'); $('stopLiveBtn').classList.add('hidden'); $('liveTimerPill').classList.add('hidden');
   $('stageBadge').textContent = 'PREVIEW'; $('stageBadge').classList.remove('live'); $('bitrateText').textContent = '0 kbps';
-  canvas.width = BASE_W; canvas.height = BASE_H;
+  canvas.width = Math.round(BASE_W * PREVIEW_SCALE); canvas.height = Math.round(BASE_H * PREVIEW_SCALE);
+  const ovC = $('stageOverlayCanvas'); if (ovC) { ovC.width = canvas.width; ovC.height = canvas.height; }
   renderDestinations(); updateGoLiveButton(); pushWidgetUpdate(); renderStats(); renderLogs();
 }
 $('goLiveBtn').addEventListener('click', goLive);
@@ -6818,7 +6833,7 @@ function syncWebsiteIframes() {
           // properly renders SVG chroma filters, animations, and images without blanking.
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
           frame.setAttribute('referrerpolicy', 'no-referrer');
-          frame.src = 'sandbox.html?v=20261231bh';
+          frame.src = 'sandbox.html?v=20261231bi';
         } else {
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
           frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -7037,8 +7052,9 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     appState.verticalMode = !!vertical;
     BASE_W = vertical ? 720 : 1280;
     BASE_H = vertical ? 1280 : 720;
-    canvas.width = BASE_W;
-    canvas.height = BASE_H;
+    canvas.width = Math.round(BASE_W * PREVIEW_SCALE);
+    canvas.height = Math.round(BASE_H * PREVIEW_SCALE);
+    const ovC = $('stageOverlayCanvas'); if (ovC) { ovC.width = canvas.width; ovC.height = canvas.height; }
     $('canvasWrap')?.classList.toggle('portrait-mode', !!vertical);
     if ($('toggleVerticalBtn')) {
       $('toggleVerticalBtn').textContent = vertical ? 'Switch to 16:9 Landscape (1280×720)' : 'Switch to 9:16 Portrait (720×1280)';
