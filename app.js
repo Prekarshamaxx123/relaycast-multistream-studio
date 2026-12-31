@@ -337,7 +337,7 @@ function createDefaultScenes() {
       name: 'Main Live',
       sources: [
         { id: 'src_bg', type: 'color', name: 'Backdrop', x: 0, y: 0, w: 1280, h: 720, opacity: 100, rotation: 0, visible: true, locked: true, props: { color: '#0f172a' } },
-        { id: 'src_screen', type: 'screen', name: 'Screen Share', x: 0, y: 0, w: 1280, h: 720, opacity: 100, rotation: 0, visible: true, locked: false, props: {} },
+        { id: 'src_screen', type: 'screen', name: 'Screen Share', x: 0, y: 0, w: 1280, h: 720, opacity: 100, rotation: 0, visible: true, locked: false, props: { fit: 'contain' } },
         { id: 'src_cam', type: 'camera', name: 'Camera PiP', x: 936, y: 400, w: 316, h: 178, opacity: 100, rotation: 0, visible: true, locked: false, props: { borderColor: '#6366f1', borderWidth: 3 } },
         { id: 'src_mic', type: 'mic', name: 'Microphone', x: 32, y: 470, w: 150, h: 88, opacity: 100, rotation: 0, visible: true, locked: false, props: { showVisual: true, showLabel: true, avatarText: 'MIC LIVE', shape: 'rounded', borderColor: '#22c55e', borderWidth: 2, waveStyle: 'radial_eq', waveOffset: 0, waveSensitivity: 1.8 } },
         { id: 'src_lt', type: 'lowerthird', name: 'Lower-Third', x: 0, y: 580, w: 1280, h: 140, opacity: 100, rotation: 0, visible: true, locked: false, props: { title: 'Live with RelayCast', subtitle: '@yourchannel', ticker: 'Streaming live to multiple platforms via RelayCast', accent: '#6366f1' } },
@@ -2768,11 +2768,13 @@ function renderSource(s, isExportFrame) {
     const shape = p.shape || 'rect';
     if (media.screenStream && media.screenVideo.readyState >= 2) {
       ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       applyShapeClip(ctx, s.x, s.y, s.w, s.h, shape);
       if (p.chromaEnabled) {
         const keyed = getChromaKeyedCanvas(media.screenVideo, p.chromaColor || '#00ff00', p.chromaSimilarity ?? 85, p.chromaSmoothness ?? 24);
         ctx.drawImage(keyed, s.x, s.y, s.w, s.h);
-      } else if (p.fit === 'contain') {
+      } else if ((p.fit || 'contain') === 'contain') {
         const vr = media.screenVideo.videoWidth / media.screenVideo.videoHeight, tr = s.w / s.h;
         let dw = s.w, dh = s.h, dx = s.x, dy = s.y;
         if (vr > tr) { dh = s.w / vr; dy = s.y + (s.h - dh) / 2; }
@@ -4982,7 +4984,7 @@ function renderInspector() {
     addChromaBlock('Remove BG Color (Chroma)');
   } else if (s.type === 'screen') {
     addSection('Screen Frame');
-    addSelect('Scale Mode', p.fit || 'cover', [['cover', 'Cover (Fill)'], ['contain', 'Contain (Fit)']], (v) => { p.fit = v; });
+    addSelect('Scale Mode', p.fit || 'contain', [['contain', 'Contain (Fit — Crisp)'], ['cover', 'Cover (Fill / Crop)']], (v) => { p.fit = v; });
     addSelect('Frame Shape', p.shape || 'rect', shapeOptions, (v) => { p.shape = v; });
     addSlider('Border Width', Number(p.borderWidth) || 0, 0, 20, 1, 'px', (v) => { p.borderWidth = v; });
     addColor('Border Color', p.borderColor || '#6366f1', (v) => { p.borderColor = v; });
