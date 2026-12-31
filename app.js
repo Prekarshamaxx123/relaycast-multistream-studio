@@ -6748,6 +6748,7 @@ async function goLive() {
           height: appState.verticalMode ? currentProfile().width : currentProfile().height,
           fps: currentProfile().fps,
           videoBps: currentProfile().videoBps,
+          videoKbps: Math.round(currentProfile().videoBps / 1000),
         },
         targets,
         failover: appState.failover,
