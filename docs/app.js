@@ -5898,6 +5898,8 @@ async function toggleCamera() {
     media.camStream = null;
     media.camVideo.srcObject = null;
     $('toggleCamLabel').textContent = 'Cam';
+    appState.restoreMedia = { ...(appState.restoreMedia || {}), cam: false };
+    saveState();
     updateHomeProgress();
     updateLiveHud();
     showToast('Camera stopped.', 'info');
@@ -5920,6 +5922,10 @@ async function toggleCamera() {
     const resLabel = set.width && set.height ? `${set.width}×${set.height}@${Math.round(set.frameRate || 30)}fps` : 'HD';
     ensureMediaSourceVisible('camera');
     $('toggleCamLabel').textContent = 'Stop Cam';
+    appState.restoreMedia = { ...(appState.restoreMedia || {}), cam: true };
+    saveState();
+    $('resumeCamBtn')?.classList.add('hidden');
+    updateResumeBar();
     updateHomeProgress();
     updateLiveHud();
     showToast(`Camera active (${resLabel} — video only).`, 'ok');
@@ -5934,6 +5940,8 @@ async function toggleScreen() {
     media.screenStream = null;
     media.screenVideo.srcObject = null;
     $('toggleScreenLabel').textContent = 'Screen';
+    appState.restoreMedia = { ...(appState.restoreMedia || {}), screen: false };
+    saveState();
     showToast('Screen share stopped.', 'info');
     return;
   }
@@ -5954,6 +5962,10 @@ async function toggleScreen() {
     if (stream.getAudioTracks().length) connectAudioTrack(stream, 'screen');
     ensureMediaSourceVisible('screen');
     $('toggleScreenLabel').textContent = 'Stop Scr';
+    appState.restoreMedia = { ...(appState.restoreMedia || {}), screen: true };
+    saveState();
+    $('resumeScreenBtn')?.classList.add('hidden');
+    updateResumeBar();
     showToast('Screen share active (HD crisp detail mode)!', 'ok');
     vTrack.addEventListener('ended', () => {
       media.screenStream = null; media.screenVideo.srcObject = null; $('toggleScreenLabel').textContent = 'Screen';
@@ -5966,6 +5978,61 @@ async function toggleScreen() {
 $('toggleCamBtn').addEventListener('click', toggleCamera);
 $('toggleMicTransportBtn')?.addEventListener('click', () => toggleMicCapture(false));
 $('toggleScreenBtn').addEventListener('click', toggleScreen);
+
+// Fullscreen Preview / Live Stage toggle
+function toggleStageFullscreen() {
+  const wrap = $('canvasWrap');
+  if (!wrap) return;
+  const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+  if (fsEl) {
+    (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+  } else {
+    (wrap.requestFullscreen || wrap.webkitRequestFullscreen)?.call(wrap)?.catch?.(() => {
+      showToast('Fullscreen blocked by browser.', 'warn');
+    });
+  }
+}
+$('fullscreenStageBtn')?.addEventListener('click', toggleStageFullscreen);
+document.addEventListener('fullscreenchange', () => {
+  const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const btn = $('fullscreenStageBtn');
+  if (btn) btn.title = active ? 'Exit Fullscreen (Esc)' : 'Fullscreen Preview / Live (Esc to exit)';
+});
+
+// Post-refresh 1-click Resume Media Bar (browsers always revoke screen/cam streams on page reload)
+function updateResumeBar() {
+  const bar = $('resumeMediaBar');
+  if (!bar) return;
+  const needScr = !!(appState.restoreMedia?.screen && !media.screenStream);
+  const needCam = !!(appState.restoreMedia?.cam && !media.camStream);
+  $('resumeScreenBtn')?.classList.toggle('hidden', !needScr);
+  $('resumeCamBtn')?.classList.toggle('hidden', !needCam);
+  if (!needScr && !needCam) { bar.classList.add('hidden'); return; }
+  const parts = [];
+  if (needScr) parts.push('Screen Share');
+  if (needCam) parts.push('Camera');
+  if ($('resumeMediaText')) {
+    $('resumeMediaText').textContent = `Page refreshed — click to restore ${parts.join(' & ')} (all layouts & edits are saved).`;
+  }
+  bar.classList.remove('hidden');
+}
+$('resumeScreenBtn')?.addEventListener('click', () => toggleScreen());
+$('resumeCamBtn')?.addEventListener('click', () => toggleCamera());
+$('resumeDismissBtn')?.addEventListener('click', () => {
+  appState.restoreMedia = { ...(appState.restoreMedia || {}), screen: false, cam: false };
+  saveState();
+  $('resumeMediaBar')?.classList.add('hidden');
+});
+// Try auto-restarting Camera silently (works if permission already granted); show 1-click Resume bar for Screen Share
+setTimeout(async () => {
+  if (appState.restoreMedia?.cam && !media.camStream && navigator.permissions?.query) {
+    try {
+      const st = await navigator.permissions.query({ name: 'camera' });
+      if (st.state === 'granted') await toggleCamera();
+    } catch (_) {}
+  }
+  updateResumeBar();
+}, 450);
 $('streamModeSelect').addEventListener('change', (e) => { appState.streamMode = e.target.value; saveState(); });
 $('qualityModeSelect').addEventListener('change', (e) => {
   appState.qualityMode = e.target.value;
