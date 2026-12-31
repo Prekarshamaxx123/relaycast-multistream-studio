@@ -5738,10 +5738,17 @@ if ($('autoRecordOnLiveCheck')) {
 }
 if ($('transitionStyleSelect')) {
   $('transitionStyleSelect').value = appState.transitionStyle || 'fade';
+  if ($('transitionTypeSelect')) $('transitionTypeSelect').value = appState.transitionStyle || 'fade';
   $('transitionStyleSelect').addEventListener('change', (e) => {
     appState.transitionStyle = e.target.value;
+    if ($('transitionTypeSelect')) $('transitionTypeSelect').value = e.target.value;
     saveState();
     showToast(`Transition set to ${e.target.value.toUpperCase()}`, 'info');
+  });
+  $('transitionTypeSelect')?.addEventListener('change', (e) => {
+    appState.transitionStyle = e.target.value;
+    $('transitionStyleSelect').value = e.target.value;
+    saveState();
   });
 }
 if ($('manualFailoverBtn')) {
