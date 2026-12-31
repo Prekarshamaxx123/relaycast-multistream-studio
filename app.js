@@ -511,6 +511,79 @@ let snapGuideY = false;
 let pinnedMessage = null; // { author, text }
 let transitionAlpha = 1;
 let transitionFromSceneId = null;
+let transitionStartAt = 0;
+const TRANSITION_DURATION_MS = 420;
+const transitionBufCanvas = document.createElement('canvas');
+transitionBufCanvas.width = BASE_W;
+transitionBufCanvas.height = BASE_H;
+const transitionBufCtx = transitionBufCanvas.getContext('2d');
+
+function triggerSceneTransition(fromId, toId) {
+  const style = appState.transitionStyle || 'fade';
+  if (!fromId || fromId === toId || style === 'cut') {
+    transitionFromSceneId = null;
+    transitionAlpha = 1;
+    transitionStartAt = 0;
+    return;
+  }
+  transitionFromSceneId = fromId;
+  transitionAlpha = 0;
+  transitionStartAt = performance.now();
+}
+
+function drawSceneTransition(targetCtx, targetCanvas, prevScene, nextScene, forLive) {
+  const style = appState.transitionStyle || 'fade';
+  const elapsed = transitionStartAt ? (performance.now() - transitionStartAt) : TRANSITION_DURATION_MS;
+  const rawT = Math.min(1, Math.max(0, elapsed / TRANSITION_DURATION_MS));
+  const ease = 1 - Math.pow(1 - rawT, 3);
+  transitionAlpha = rawT;
+
+  if (style === 'cut' || !prevScene || rawT >= 1) {
+    if (nextScene) renderSceneInto(targetCtx, targetCanvas, nextScene, forLive);
+    transitionFromSceneId = null;
+    transitionAlpha = 1;
+    return;
+  }
+
+  // Draw previous scene cleanly as base
+  renderSceneInto(targetCtx, targetCanvas, prevScene, forLive);
+
+  // Compose incoming scene into offscreen buffer so alpha/zoom/slide apply to the WHOLE scene cleanly
+  if (nextScene && transitionBufCtx) {
+    transitionBufCtx.save();
+    transitionBufCtx.clearRect(0, 0, BASE_W, BASE_H);
+    transitionBufCtx.fillStyle = '#070a10';
+    transitionBufCtx.fillRect(0, 0, BASE_W, BASE_H);
+    const savedCtx = ctx;
+    try {
+      ctx = transitionBufCtx;
+      for (const s of nextScene.sources || []) {
+        try { renderSource(s, forLive); } catch (_) {}
+      }
+    } finally {
+      ctx = savedCtx;
+    }
+    transitionBufCtx.restore();
+
+    targetCtx.save();
+    if (style === 'slide') {
+      targetCtx.translate((1 - ease) * BASE_W, 0);
+      targetCtx.drawImage(transitionBufCanvas, 0, 0, BASE_W, BASE_H);
+    } else if (style === 'zoom') {
+      const z = 0.86 + ease * 0.14;
+      targetCtx.globalAlpha = ease;
+      targetCtx.translate(BASE_W / 2, BASE_H / 2);
+      targetCtx.scale(z, z);
+      targetCtx.translate(-BASE_W / 2, -BASE_H / 2);
+      targetCtx.drawImage(transitionBufCanvas, 0, 0, BASE_W, BASE_H);
+    } else {
+      // fade
+      targetCtx.globalAlpha = ease;
+      targetCtx.drawImage(transitionBufCanvas, 0, 0, BASE_W, BASE_H);
+    }
+    targetCtx.restore();
+  }
+}
 let smoothMicLevel = 0;
 let micFreqData = null;
 let fftSpectrumData = null; // REAL Web Audio FFT frequency bins (per-bar uneven real voice response!)
@@ -3158,10 +3231,17 @@ function renderStage() {
     ctx.fillText(`TEMPLATE PREVIEW: ${previewTemplateScene.name}`, BASE_W / 2, 38);
     ctx.restore();
   } else if (scForLayers) {
-    for (let i = 0; i < scForLayers.sources.length; i++) {
-      const s = scForLayers.sources[i];
-      if (!live.active && overlayCtx && firstIframeIdx >= 0 && i > firstIframeIdx) continue;
-      try { renderSource(s, live.active); } catch (_) {}
+    const prevSingle = (!appState.studioMode && transitionFromSceneId && transitionFromSceneId !== scForLayers.id && transitionAlpha < 1)
+      ? appState.scenes.find((s) => s.id === transitionFromSceneId)
+      : null;
+    if (prevSingle) {
+      drawSceneTransition(ctx, canvas, prevSingle, scForLayers, live.active);
+    } else {
+      for (let i = 0; i < scForLayers.sources.length; i++) {
+        const s = scForLayers.sources[i];
+        if (!live.active && overlayCtx && firstIframeIdx >= 0 && i > firstIframeIdx) continue;
+        try { renderSource(s, live.active); } catch (_) {}
+      }
     }
   }
   if (live.active) {
@@ -3290,31 +3370,7 @@ function renderStage() {
     const progScene = appState.scenes.find((s) => s.id === appState.programSceneId) || activeScene();
     const prevScene = transitionFromSceneId ? appState.scenes.find((s) => s.id === transitionFromSceneId) : null;
     if (prevScene && transitionAlpha < 1) {
-      const trStyle = appState.transitionStyle || 'fade';
-      if (trStyle === 'cut') {
-        if (progScene) renderSceneInto(pCtx, programCanvas, progScene, true);
-        transitionAlpha = 1;
-        transitionFromSceneId = null;
-      } else {
-        renderSceneInto(pCtx, programCanvas, prevScene, true);
-        pCtx.save();
-        if (trStyle === 'slide') {
-          pCtx.translate((1 - transitionAlpha) * BASE_W, 0);
-        } else if (trStyle === 'zoom') {
-          const ease = 1 - Math.pow(1 - transitionAlpha, 3);
-          const z = 0.85 + ease * 0.15;
-          pCtx.globalAlpha = ease;
-          pCtx.translate(BASE_W / 2, BASE_H / 2);
-          pCtx.scale(z, z);
-          pCtx.translate(-BASE_W / 2, -BASE_H / 2);
-        } else {
-          pCtx.globalAlpha = transitionAlpha;
-        }
-        if (progScene) renderSceneInto(pCtx, programCanvas, progScene, true);
-        pCtx.restore();
-        transitionAlpha = Math.min(1, transitionAlpha + 0.06);
-        if (transitionAlpha >= 1) transitionFromSceneId = null;
-      }
+      drawSceneTransition(pCtx, programCanvas, prevScene, progScene, true);
     } else if (progScene) {
       renderSceneInto(pCtx, programCanvas, progScene, true);
     }
@@ -3795,7 +3851,9 @@ function renderScenes() {
     `;
     el.addEventListener('click', (e) => {
       if (e.target.closest('button')) return;
+      const oldId = appState.activeSceneId;
       appState.activeSceneId = sc.id;
+      if (!appState.studioMode) triggerSceneTransition(oldId, sc.id);
       selectedSourceId = null;
       saveState();
       renderScenes();
@@ -4151,8 +4209,7 @@ $('transitionBtn').addEventListener('click', () => {
   const nextId = appState.activeSceneId;
   const style = $('transitionTypeSelect').value;
   if (style === 'fade' && appState.programSceneId !== nextId) {
-    transitionFromSceneId = appState.programSceneId;
-    transitionAlpha = 0;
+    triggerSceneTransition(appState.programSceneId, appState.activeSceneId);
   } else {
     transitionFromSceneId = null;
     transitionAlpha = 1;
@@ -7785,8 +7842,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
         const blob = await getVideoBlob(appState.stingerVideoId).catch(() => null);
         if (blob) window.RelayCastPro.playStinger(URL.createObjectURL(blob), $('mediaSink'));
       }
-      transitionFromSceneId = appState.activeSceneId;
-      transitionAlpha = 0;
+      triggerSceneTransition(appState.activeSceneId, sc.id);
       appState.activeSceneId = sc.id;
       appState.programSceneId = sc.id;
       saveState(); renderScenes(); renderSources();
