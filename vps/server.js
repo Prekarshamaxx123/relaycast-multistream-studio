@@ -4,7 +4,7 @@
 /**
  * RelayCast VPS Control & Multistream Relay Server (Hardened)
  * Zero external npm dependencies (uses only Node.js built-in modules).
- * Works on both ARM64 (Oracle Ampere A1) and AMD64 (Oracle Micro x86_64).
+ * Works on both ARM64 and AMD64 (x86_64) Linux VPS servers.
  */
 
 const http = require('http');

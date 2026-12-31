@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# RelayCast One-Command Installer for Oracle Free VPS (ARM64 & AMD64)
+# RelayCast One-Command Installer for Linux VPS (ARM64 & AMD64)
 # Runs RelayCast API + MediaMTX (optional for OBS) + free Cloudflare Quick Tunnel (HTTPS/WSS)
 
 echo "=== RelayCast VPS Installer ==="

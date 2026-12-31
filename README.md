@@ -1,10 +1,10 @@
 # RelayCast — Self-Hosted Multistream Studio & VPS Relay
 
-Stream **once** from your home internet (4–5 Mbps upload) to your **Oracle Free VPS** (40 Mbps upload), and let the VPS relay to **YouTube, Facebook, Twitch, Kick, TikTok (if RTMP enabled), or custom RTMP/RTMPS** simultaneously.
+Stream **once** from your home internet to **any Linux VPS**, and let the VPS relay your stream to **YouTube, Facebook, Twitch, Kick, TikTok (if RTMP enabled), or custom RTMP/RTMPS** simultaneously.
 
 - **GitHub Pages Static Web App (`docs/`):** All RTMP/RTMPS stream keys, overlays, and widget bookmarks are saved **strictly in your browser's `localStorage`** — never stored on the VPS disk.
 - **Auto-Adjusting Quality (Adaptive Bitrate):** Automatically scales between `360p24` and `720p30` (~700 kbps – 3.0 Mbps) based on live network backpressure so your 4–5 Mbps upload stays smooth.
-- **Works on BOTH ARM64 (Ampere A1) & AMD64 (Micro x86_64) Oracle Free VPS:** Auto-detects CPU architecture.
+- **Works on Any Linux VPS (ARM64 & AMD64):** Auto-detects CPU architecture.
 - **Browser Studio + OBS Support:**
   - Stream directly from your browser (Camera + Screen Share + Lower-Thirds + Ticker) over HTTPS/WSS.
   - Or stream from **OBS** via RTMP (`:1935`) to the VPS, which fans out using `-c copy` (near-zero CPU).
@@ -22,9 +22,9 @@ Stream **once** from your home internet (4–5 Mbps upload) to your **Oracle Fre
 
 ---
 
-## 2. Start the Relay on Your Oracle Free VPS
+## 2. Start the Relay on Your VPS
 
-SSH into your Oracle Free VPS and run:
+SSH into your Linux VPS and run:
 
 ```bash
 git clone https://github.com/Prekarshamaxx123/relaycast-multistream-studio.git relaycast
@@ -46,12 +46,12 @@ docker compose up -d --build
 docker compose logs -f relaycast
 ```
 
-### Oracle Cloud Firewall Note (for OBS RTMP Mode)
+### Firewall Note (for OBS RTMP Mode)
 
 - **Browser Studio mode** uses the HTTPS/WSS Cloudflare Tunnel — **no extra ports need to be opened!**
 - **OBS → VPS RTMP mode** requires **TCP port `1935`** open in both:
-  1. Oracle Cloud Console → **VCN → Security Lists → Ingress Rules** (`TCP 1935`).
-  2. VPS firewall (e.g. `sudo ufw allow 1935/tcp`).
+  1. Your cloud provider's firewall / security group (`TCP 1935`).
+  2. Your VPS firewall (e.g. `sudo ufw allow 1935/tcp`).
 
 ---
 
