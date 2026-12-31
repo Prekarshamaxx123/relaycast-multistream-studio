@@ -922,6 +922,47 @@ function renderStats() {
   if ($('statTotalTime')) $('statTotalTime').textContent = formatHms((appState.stats.totalLiveSec || 0) + curSec);
   if ($('statFailovers')) $('statFailovers').textContent = String(currentFailoverCount);
   if ($('statLastSession')) $('statLastSession').textContent = appState.stats.lastSessionSec ? formatHms(appState.stats.lastSessionSec) : '--';
+  updateLiveHud();
+}
+
+function updateLiveHud() {
+  const liveChip = $('hudLiveChip');
+  if (!liveChip) return;
+  const curSec = live.active ? Math.floor((Date.now() - live.startedAt) / 1000) : 0;
+  liveChip.classList.toggle('live', !!live.active);
+  $('hudLiveTime').textContent = live.active ? `LIVE ${formatHms(curSec)}` : 'OFFLINE';
+
+  const hasMic = !!(media.camStream && media.camStream.getAudioTracks().length && !appState.audio.micMuted);
+  $('hudMicChip').classList.toggle('ok', hasMic);
+  $('hudMicChip').classList.toggle('warn', !!(media.camStream && appState.audio.micMuted));
+
+  $('hudCamChip').classList.toggle('ok', !!media.camStream);
+  $('hudScrChip').classList.toggle('ok', !!media.screenStream);
+
+  const kbps = live.active ? (live.measuredKbps || 0) : 0;
+  $('hudSigSpeed').textContent = `${kbps} kbps`;
+  $('hudSigChip').classList.toggle('ok', live.active && kbps >= 1000);
+  $('hudSigChip').classList.toggle('warn', live.active && kbps > 0 && kbps < 1000);
+
+  $('hudVpsChip').classList.toggle('ok', !!appState.vps.connected);
+  $('hudVpsText').textContent = appState.vps.connected ? 'VPS On' : 'VPS Off';
+
+  const sb = $('hudScenesBar');
+  if (sb) {
+    sb.innerHTML = '';
+    appState.scenes.slice(0, 6).forEach((sc, idx) => {
+      const b = document.createElement('button');
+      b.className = `hud-sc-btn ${sc.id === appState.activeSceneId ? 'active' : ''}`;
+      b.title = `Scene ${idx + 1}: ${sc.name}`;
+      b.textContent = String(idx + 1);
+      b.addEventListener('click', () => {
+        appState.activeSceneId = sc.id;
+        selectedSourceId = null;
+        saveState(); renderScenes(); renderSources(); renderInspector(); pushWidgetUpdate();
+      });
+      sb.appendChild(b);
+    });
+  }
 }
 
 function updateLayoutLockUi() {
@@ -1081,6 +1122,7 @@ function renderThemesAndPresets() {
       selectedSourceId = null;
       saveState();
       renderScenes();
+  updateLiveHud();
       renderSources();
       renderInspector();
       showToast(`Added "${sc.name}" scene`, 'ok');
@@ -1654,6 +1696,7 @@ canvas.addEventListener('pointerdown', (ev) => {
   selectedSourceId = null;
   renderSources();
   renderInspector();
+  updateLiveHud();
 });
 canvas.addEventListener('pointermove', (ev) => {
   if (!dragState) return;
@@ -1711,6 +1754,7 @@ function renderScenes() {
       selectedSourceId = null;
       saveState();
       renderScenes();
+  updateLiveHud();
       renderSources();
       renderInspector();
       pushWidgetUpdate();
@@ -1744,7 +1788,8 @@ function renderScenes() {
       if (appState.activeSceneId === id) appState.activeSceneId = appState.scenes[0].id;
       selectedSourceId = null;
       saveState();
-      renderScenes(); renderSources(); renderInspector();
+      renderScenes();
+  updateLiveHud(); renderSources(); renderInspector();
       showToast(`Deleted "${removed?.name || 'Scene'}"`, 'info');
     });
   });
@@ -1764,7 +1809,8 @@ $('addSceneBtn').addEventListener('click', () => {
   appState.activeSceneId = sc.id;
   selectedSourceId = null;
   saveState();
-  renderScenes(); renderSources(); renderInspector();
+  renderScenes();
+  updateLiveHud(); renderSources(); renderInspector();
   showToast(`Created "${sc.name}"`, 'ok');
 });
 
@@ -1779,7 +1825,8 @@ $('dupSceneBtn').addEventListener('click', () => {
   appState.activeSceneId = copy.id;
   selectedSourceId = null;
   saveState();
-  renderScenes(); renderSources(); renderInspector();
+  renderScenes();
+  updateLiveHud(); renderSources(); renderInspector();
   showToast(`Duplicated "${sc.name}"`, 'ok');
 });
 
@@ -1880,6 +1927,7 @@ function ensureMediaSourceVisible(type) {
   saveState();
   renderSources();
   renderInspector();
+  updateLiveHud();
 }
 
 $('addSourceBtn').addEventListener('click', () => {
@@ -2029,6 +2077,28 @@ $('propDupBtn').addEventListener('click', () => {
   renderSources();
   renderInspector();
   showToast(`Duplicated "${s.name}"`, 'ok');
+});
+
+$('hudMicChip').addEventListener('click', () => {
+  if (!media.camStream) return showToast('Start Camera first to use Mic.', 'warn');
+  appState.audio.micMuted = !appState.audio.micMuted;
+  applyAudioUi(); saveState(); updateLiveHud();
+  showToast(appState.audio.micMuted ? 'Mic muted' : 'Mic active', appState.audio.micMuted ? 'warn' : 'ok');
+});
+$('hudCamChip').addEventListener('click', toggleCamera);
+$('hudScrChip').addEventListener('click', toggleScreen);
+$('hudChatBtn').addEventListener('click', () => openCategory('chat'));
+$('hudVidToggleBtn').addEventListener('click', () => {
+  const vids = activeScene()?.sources.filter((s) => s.type === 'video' && s.props?.videoId) || [];
+  if (!vids.length) return showToast('No video source in active scene.', 'warn');
+  let toggled = 0;
+  vids.forEach((s) => {
+    const v = videoPlayerCache.get(s.props.videoId);
+    if (!v) return;
+    if (v.paused) v.play().catch(() => {}); else v.pause();
+    toggled++;
+  });
+  showToast(toggled ? 'Toggled video playback.' : 'Video still loading...', 'info');
 });
 
 // Local PC Recording (.webm) + Instant PNG Snapshot
@@ -2533,7 +2603,10 @@ function startAudioMeter() {
     if (!media.camStream) { $('audioMeterFill').style.width = '0%'; return; }
     media.analyser.getByteFrequencyData(data);
     const avg = data.reduce((a, b) => a + b, 0) / data.length;
-    $('audioMeterFill').style.width = `${appState.audio.micMuted ? 0 : Math.min(100, Math.round((avg / 140) * 100))}%`;
+    const pct = appState.audio.micMuted ? 0 : Math.min(100, Math.round((avg / 140) * 100));
+    $('audioMeterFill').style.width = `${pct}%`;
+    const hb = $('hudMicBar');
+    if (hb) hb.style.width = `${pct}%`;
     requestAnimationFrame(loop);
   };
   loop();
@@ -2904,7 +2977,7 @@ function renderDestinations() {
     appState.destinations = appState.destinations.filter((x) => x.id !== e.target.dataset.del);
     saveState(); renderDestinations(); showToast('Platform removed.', 'info');
   }));
-  updateGoLiveButton(); updateHomeProgress();
+  updateGoLiveButton(); updateHomeProgress(); updateLiveHud();
 }
 $('destPreset').addEventListener('change', (e) => { $('destServer').value = PRESETS[e.target.value] || ''; });
 $('addDestForm').addEventListener('submit', (e) => {
@@ -2946,7 +3019,7 @@ function updateVpsUi(info = null) {
     $('obsServerField').value = 'Connect VPS first...'; $('obsKeyField').value = 'Connect VPS first...';
     $('vpsMetaBox').innerHTML = '<p class="muted">Not connected yet.</p>';
   }
-  updateGoLiveButton(); updateHomeProgress();
+  updateGoLiveButton(); updateHomeProgress(); updateLiveHud();
 }
 $('pairForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -3123,6 +3196,7 @@ function refreshAllUi() {
   applyAudioUi();
   applyQualityLabel();
   renderScenes();
+  updateLiveHud();
   renderSources();
   renderInspector();
   renderPlugins();
