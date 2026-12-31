@@ -169,6 +169,8 @@ function createDefaultState() {
     failover: { mode: 'animated', text: 'Reconnecting... Please wait', timeoutSec: 6 },
     slotMedia: { intro: '', break: '', ending: '', failover: '' }, // IndexedDB media IDs per slot
     fx: { active: [], intensity: 60 },
+    defaultLayoutOverrides: {}, // layoutId -> { cam: {...}, scr: {...} }
+    customLayouts: [],          // [{ id, name, cam: {...}, scr: {...} }]
     stats: { totalLiveSec: 0, lastSessionSec: 0, history: [] },
     logs: [],
   };
@@ -188,6 +190,8 @@ function loadState() {
       failover: { ...def.failover, ...(parsed.failover || {}) },
       slotMedia: { ...def.slotMedia, ...(parsed.slotMedia || {}) },
       fx: { active: Array.isArray(parsed.fx?.active) ? parsed.fx.active : [], intensity: Number(parsed.fx?.intensity) || 60 },
+      defaultLayoutOverrides: parsed.defaultLayoutOverrides && typeof parsed.defaultLayoutOverrides === 'object' ? parsed.defaultLayoutOverrides : {},
+      customLayouts: Array.isArray(parsed.customLayouts) ? parsed.customLayouts : [],
       stats: { ...def.stats, ...(parsed.stats || {}) },
     };
     if (!Array.isArray(merged.scenes) || !merged.scenes.length) merged.scenes = createDefaultScenes();
@@ -1912,6 +1916,168 @@ function hexToRgba(hex, alpha) {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
+function captureCurrentLayoutSnapshot() {
+  const sc = activeScene();
+  if (!sc) return { cam: null, scr: null };
+  const cam = sc.sources.find((s) => s.type === 'camera');
+  const scr = sc.sources.find((s) => s.type === 'screen');
+  const pick = (s) => s ? { x: Math.round(s.x), y: Math.round(s.y), w: Math.round(s.w), h: Math.round(s.h), visible: !!s.visible, opacity: s.opacity ?? 100, rotation: s.rotation ?? 0, shape: s.props?.shape || 'rounded' } : null;
+  return { cam: pick(cam), scr: pick(scr) };
+}
+
+function applyLayoutSnapshot(snap) {
+  const sc = activeScene();
+  if (!sc || !snap) return;
+  if (snap.scr) {
+    let scr = sc.sources.find((s) => s.type === 'screen');
+    if (!scr) {
+      scr = createSourceByType('screen');
+      const camIdx = sc.sources.findIndex((s) => s.type === 'camera');
+      if (camIdx >= 0) sc.sources.splice(camIdx, 0, scr); else sc.sources.push(scr);
+    }
+    Object.assign(scr, { x: snap.scr.x, y: snap.scr.y, w: snap.scr.w, h: snap.scr.h, visible: snap.scr.visible !== false, opacity: snap.scr.opacity ?? 100, rotation: snap.scr.rotation ?? 0 });
+    if (snap.scr.shape) scr.props = { ...(scr.props || {}), shape: snap.scr.shape };
+  }
+  if (snap.cam) {
+    let cam = sc.sources.find((s) => s.type === 'camera');
+    if (!cam) { cam = createSourceByType('camera'); sc.sources.push(cam); }
+    Object.assign(cam, { x: snap.cam.x, y: snap.cam.y, w: snap.cam.w, h: snap.cam.h, visible: snap.cam.visible !== false, opacity: snap.cam.opacity ?? 100, rotation: snap.cam.rotation ?? 0 });
+    if (snap.cam.shape) cam.props = { ...(cam.props || {}), shape: snap.cam.shape };
+  }
+}
+
+function renderLayoutThumbFromSnap(snap, fallbackHtml) {
+  if (!snap || (!snap.cam && !snap.scr)) return fallbackHtml;
+  const pct = (val, max) => `${Math.max(0, Math.min(100, (val / max) * 100)).toFixed(1)}%`;
+  let html = '';
+  if (snap.scr && snap.scr.visible !== false) {
+    html += `<div class="lt-box lt-screen" style="left:${pct(snap.scr.x, BASE_W)};top:${pct(snap.scr.y, BASE_H)};width:${pct(snap.scr.w, BASE_W)};height:${pct(snap.scr.h, BASE_H)}"></div>`;
+  }
+  if (snap.cam && snap.cam.visible !== false) {
+    html += `<div class="lt-box lt-cam" style="left:${pct(snap.cam.x, BASE_W)};top:${pct(snap.cam.y, BASE_H)};width:${pct(snap.cam.w, BASE_W)};height:${pct(snap.cam.h, BASE_H)}"></div>`;
+  }
+  return html || fallbackHtml;
+}
+
+function renderLayoutsGrid() {
+  const lg = $('layoutPresetsGrid');
+  if (!lg) return;
+  lg.innerHTML = '';
+  const overrides = appState.defaultLayoutOverrides || {};
+
+  LAYOUT_PRESETS.forEach((lp) => {
+    const customSnap = overrides[lp.id] || null;
+    const isModified = !!customSnap;
+    const card = document.createElement('div');
+    card.className = 'preset-card';
+    card.style.borderColor = isModified ? 'var(--accent)' : '';
+    card.innerHTML = `
+      <div class="layout-thumb" data-apply-lp="${lp.id}">${renderLayoutThumbFromSnap(customSnap, lp.thumb)}</div>
+      <div class="row-gap space-between" style="gap:4px;">
+        <span style="font-size:0.74rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" data-apply-lp="${lp.id}">${escapeHtml(lp.name)}${isModified ? ' *' : ''}</span>
+      </div>
+      <div class="row-gap" style="gap:4px;">
+        <button class="btn btn-xs btn-primary flex-1" data-save-lp="${lp.id}" title="Save current canvas layout here">Save</button>
+        <button class="btn btn-xs btn-ghost flex-1" data-reset-lp="${lp.id}" title="Reset this layout to factory default">Reset</button>
+      </div>
+    `;
+    card.querySelectorAll('[data-apply-lp]').forEach((el) => el.addEventListener('click', () => {
+      if (appState.layoutLocked) return showToast('Layout is locked. Unlock it first.', 'warn');
+      if (customSnap) {
+        applyLayoutSnapshot(customSnap);
+      } else {
+        const sc = activeScene();
+        if (!sc) return;
+        let cam = sc.sources.find((s) => s.type === 'camera');
+        let scr = sc.sources.find((s) => s.type === 'screen');
+        if (!cam && lp.id !== 'screen_full') { cam = createSourceByType('camera'); sc.sources.push(cam); }
+        if (!scr && lp.id !== 'cam_full' && lp.id !== 'podcast') {
+          scr = createSourceByType('screen');
+          const camIdx = sc.sources.findIndex((s) => s.type === 'camera');
+          if (camIdx >= 0) sc.sources.splice(camIdx, 0, scr); else sc.sources.push(scr);
+        }
+        lp.apply(cam, scr);
+      }
+      saveState(); renderSources(); renderInspector();
+      showToast(`Applied layout: ${lp.name}`, 'ok');
+    }));
+    card.querySelector('[data-save-lp]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      appState.defaultLayoutOverrides = { ...(appState.defaultLayoutOverrides || {}), [lp.id]: captureCurrentLayoutSnapshot() };
+      saveState(); renderLayoutsGrid();
+      showToast(`Saved current arrangement to "${lp.name}"!`, 'ok');
+    });
+    card.querySelector('[data-reset-lp]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (appState.defaultLayoutOverrides && lp.id in appState.defaultLayoutOverrides) {
+        delete appState.defaultLayoutOverrides[lp.id];
+        saveState();
+      }
+      if (!appState.layoutLocked) {
+        const sc = activeScene();
+        if (sc) {
+          const cam = sc.sources.find((s) => s.type === 'camera');
+          const scr = sc.sources.find((s) => s.type === 'screen');
+          lp.apply(cam, scr);
+          renderSources(); renderInspector();
+        }
+      }
+      renderLayoutsGrid();
+      showToast(`Reset "${lp.name}" to default!`, 'info');
+    });
+    lg.appendChild(card);
+  });
+
+  const head = $('customLayoutsHead');
+  const cg = $('customLayoutsGrid');
+  if (!cg) return;
+  cg.innerHTML = '';
+  const customs = appState.customLayouts || [];
+  if (head) head.style.display = customs.length ? 'block' : 'none';
+  customs.forEach((cl) => {
+    const card = document.createElement('div');
+    card.className = 'preset-card';
+    card.innerHTML = `
+      <div class="layout-thumb" data-apply-cl="${cl.id}">${renderLayoutThumbFromSnap(cl, '')}</div>
+      <span style="font-size:0.74rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" data-apply-cl="${cl.id}">${escapeHtml(cl.name)}</span>
+      <div class="row-gap" style="gap:4px;">
+        <button class="btn btn-xs btn-primary flex-1" data-upd-cl="${cl.id}">Update</button>
+        <button class="btn btn-xs btn-danger-ghost" data-del-cl="${cl.id}">Del</button>
+      </div>
+    `;
+    card.querySelectorAll('[data-apply-cl]').forEach((el) => el.addEventListener('click', () => {
+      if (appState.layoutLocked) return showToast('Layout is locked. Unlock it first.', 'warn');
+      applyLayoutSnapshot(cl);
+      saveState(); renderSources(); renderInspector();
+      showToast(`Applied "${cl.name}"`, 'ok');
+    }));
+    card.querySelector('[data-upd-cl]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const snap = captureCurrentLayoutSnapshot();
+      cl.cam = snap.cam; cl.scr = snap.scr;
+      saveState(); renderLayoutsGrid();
+      showToast(`Updated "${cl.name}"!`, 'ok');
+    });
+    card.querySelector('[data-del-cl]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      appState.customLayouts = appState.customLayouts.filter((x) => x.id !== cl.id);
+      saveState(); renderLayoutsGrid();
+      showToast(`Deleted "${cl.name}".`, 'info');
+    });
+    cg.appendChild(card);
+  });
+}
+
+$('saveNewLayoutBtn').addEventListener('click', () => {
+  const inp = $('newLayoutNameInput');
+  const name = (inp?.value || '').trim() || `Layout ${(appState.customLayouts?.length || 0) + 1}`;
+  const snap = captureCurrentLayoutSnapshot();
+  appState.customLayouts = [...(appState.customLayouts || []), { id: uid('lay'), name: name.slice(0, 32), cam: snap.cam, scr: snap.scr }];
+  if (inp) inp.value = '';
+  saveState(); renderLayoutsGrid();
+  showToast(`Saved new layout "${name}"!`, 'ok');
+});
+
 function renderThemesAndPresets() {
   // Home swatches
   const homeSw = $('homeColorSwatches');
@@ -1949,31 +2115,7 @@ function renderThemesAndPresets() {
   });
 
   // Studio Layouts category
-  const lg = $('layoutPresetsGrid');
-  lg.innerHTML = '';
-  LAYOUT_PRESETS.forEach((lp) => {
-    const card = document.createElement('button');
-    card.className = 'preset-card';
-    card.innerHTML = `<div class="layout-thumb">${lp.thumb}</div><span>${escapeHtml(lp.name)}</span>`;
-    card.addEventListener('click', () => {
-      if (appState.layoutLocked) return showToast('Layout is locked. Unlock it first.', 'warn');
-      const sc = activeScene();
-      if (!sc) return;
-      let cam = sc.sources.find((s) => s.type === 'camera');
-      let scr = sc.sources.find((s) => s.type === 'screen');
-      if (!cam && lp.id !== 'screen_full') { cam = createSourceByType('camera'); sc.sources.push(cam); }
-      if (!scr && lp.id !== 'cam_full' && lp.id !== 'podcast') {
-        scr = createSourceByType('screen');
-        const camIdx = sc.sources.findIndex((s) => s.type === 'camera');
-        if (camIdx >= 0) sc.sources.splice(camIdx, 0, scr); else sc.sources.push(scr);
-      }
-      lp.apply(cam, scr);
-      saveState();
-      renderSources();
-      showToast(`Layout: ${lp.name}`, 'ok');
-    });
-    lg.appendChild(card);
-  });
+  renderLayoutsGrid();
 
   // Studio Intro & Scene Templates category (visual 16:9 thumbnail + Preview + explicit Add!)
   const ig = $('introPresetsGrid');
@@ -4299,6 +4441,7 @@ function exportFullBackup() {
     qualityMode: appState.qualityMode, streamMode: appState.streamMode,
     showWidgetFrames: appState.showWidgetFrames, failover: appState.failover,
     slotMedia: appState.slotMedia, chatUrl: appState.chatUrl, stats: appState.stats,
+    fx: appState.fx, defaultLayoutOverrides: appState.defaultLayoutOverrides, customLayouts: appState.customLayouts,
     destinations: includeKeys ? appState.destinations : appState.destinations.map(({ key, ...rest }) => ({ ...rest, key: '' })),
   };
   downloadJson(payload, `relaycast-backup-${new Date().toISOString().slice(0, 10)}.json`);
@@ -4365,6 +4508,9 @@ function importAnyBackupOrObs(data) {
     if (typeof data.showWidgetFrames === 'boolean') appState.showWidgetFrames = data.showWidgetFrames;
     if (data.failover) appState.failover = { ...appState.failover, ...data.failover };
     if (data.slotMedia) appState.slotMedia = { ...appState.slotMedia, ...data.slotMedia };
+    if (data.fx) appState.fx = { ...appState.fx, ...data.fx };
+    if (data.defaultLayoutOverrides) appState.defaultLayoutOverrides = data.defaultLayoutOverrides;
+    if (Array.isArray(data.customLayouts)) appState.customLayouts = data.customLayouts;
     if (typeof data.chatUrl === 'string') appState.chatUrl = data.chatUrl;
     if (data.stats) appState.stats = { ...appState.stats, ...data.stats };
     if (data.lastView) appState.lastView = data.lastView;
