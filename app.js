@@ -7629,14 +7629,18 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     sorted.forEach((item) => {
       const cd = window.RelayCastSchedule ? window.RelayCastSchedule.formatCountdown(item.startAt) : { done: false, label: '--' };
       const scName = appState.scenes.find((s) => s.id === item.sceneId)?.name || 'Main Live';
+      const priv = String(item.privacy || 'public').toUpperCase();
       const el = document.createElement('div');
       el.className = `sched-item ${cd.done ? 'due' : ''}`;
       el.innerHTML = `
+        ${item.thumbnail ? `<img src="${item.thumbnail}" alt="thumb" style="width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;margin-bottom:4px;display:block;" />` : ''}
         <div class="sched-top"><strong>${escapeHtml(item.title)}</strong><span class="sched-cd">${escapeHtml(cd.label)}</span></div>
-        <div class="sched-meta">${escapeHtml(new Date(item.startAt).toLocaleString())} • ${escapeHtml(scName)} • ${escapeHtml(item.action)}</div>
+        ${item.description ? `<div class="muted tiny" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(item.description)}</div>` : ''}
+        <div class="sched-meta">${escapeHtml(new Date(item.startAt).toLocaleString())} • ${escapeHtml(priv)} • ${escapeHtml(scName)} • ${escapeHtml(item.action)}</div>
         <div class="sched-actions">
-          <button class="btn btn-xs btn-primary" data-sch-cd="${item.id}" style="flex:1;">Set Timer</button>
-          <button class="btn btn-xs btn-ghost" data-sch-load="${item.id}">Load</button>
+          <button class="btn btn-xs btn-primary" data-sch-load="${item.id}" style="flex:1;">Load</button>
+          <button class="btn btn-xs btn-ghost" data-sch-cd="${item.id}">Timer</button>
+          ${item.thumbnail ? `<button class="btn btn-xs btn-ghost" data-sch-dl="${item.id}" title="Download JPG">JPG</button>` : ''}
           <button class="btn btn-xs btn-danger-ghost" data-sch-del="${item.id}">Del</button>
         </div>`;
       list.appendChild(el);
@@ -7645,16 +7649,34 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
       appState.schedules = appState.schedules.filter((x) => x.id !== b.dataset.schDel);
       saveState(); renderSchedules(); showToast('Schedule removed.', 'info');
     }));
+    list.querySelectorAll('[data-sch-dl]').forEach((b) => b.addEventListener('click', () => {
+      const it = appState.schedules.find((x) => x.id === b.dataset.schDl);
+      if (!it?.thumbnail) return;
+      const a = document.createElement('a');
+      a.href = it.thumbnail;
+      a.download = `relaycast-${(it.title || 'thumb').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.jpg`;
+      a.click();
+    }));
     list.querySelectorAll('[data-sch-load]').forEach((b) => b.addEventListener('click', () => {
       const it = appState.schedules.find((x) => x.id === b.dataset.schLoad);
       if (!it) return;
-      appState.meta.title = it.title;
-      if ($('metaTitleInput')) $('metaTitleInput').value = it.title;
+      appState.meta.title = it.title || '';
+      appState.meta.description = it.description || '';
+      appState.meta.privacy = it.privacy || 'public';
+      appState.meta.category = it.category || '';
+      appState.meta.tags = it.tags || '';
+      if (it.thumbnail) appState.meta.thumbnail = it.thumbnail;
+      if ($('metaTitleInput')) $('metaTitleInput').value = appState.meta.title;
+      if ($('metaDescInput')) $('metaDescInput').value = appState.meta.description;
+      if ($('metaPrivacyInput')) $('metaPrivacyInput').value = appState.meta.privacy;
+      if ($('metaCategoryInput')) $('metaCategoryInput').value = appState.meta.category;
+      if ($('metaTagsInput')) $('metaTagsInput').value = appState.meta.tags;
       if (it.sceneId && appState.scenes.some((s) => s.id === it.sceneId)) {
         appState.activeSceneId = it.sceneId;
         renderScenes(); renderSources();
       }
-      saveState(); showToast(`Loaded "${it.title}" into Studio!`, 'ok');
+      renderThumbnailCard();
+      saveState(); showToast(`Loaded "${it.title}" (title, desc, privacy & thumb)!`, 'ok');
     }));
     list.querySelectorAll('[data-sch-cd]').forEach((b) => b.addEventListener('click', () => {
       const it = appState.schedules.find((x) => x.id === b.dataset.schCd);
@@ -7679,25 +7701,38 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   if ($('schedDateInput') && window.RelayCastSchedule) {
     $('schedDateInput').value = window.RelayCastSchedule.defaultStartLocalValue(2);
   }
+  $('prepGoLiveBtn')?.addEventListener('click', () => {
+    const mainBtn = $('goLiveBtn');
+    if (live.active) return showToast('Already live!', 'info');
+    if (mainBtn && mainBtn.disabled) {
+      showToast(!appState.vps.connected ? 'Connect your VPS first (VPS tab).' : 'Add & enable at least 1 platform (Platforms tab).', 'warn');
+      return;
+    }
+    goLive();
+  });
   $('schedAddBtn')?.addEventListener('click', () => {
-    const title = ($('schedTitleInput')?.value || '').trim();
+    const title = ($('metaTitleInput')?.value || '').trim();
     const dtVal = $('schedDateInput')?.value;
-    if (!title) return showToast('Enter a stream title first.', 'warn');
-    if (!dtVal) return showToast('Pick a future date & time.', 'warn');
+    if (!title) return showToast('Enter a Stream Title first.', 'warn');
+    if (!dtVal) return showToast('Pick a Date & Time under Schedule.', 'warn');
     const startAt = new Date(dtVal).getTime();
     if (!Number.isFinite(startAt)) return showToast('Invalid date & time.', 'err');
     appState.schedules.push({
       id: uid('sch'),
       title,
+      description: ($('metaDescInput')?.value || '').trim(),
+      privacy: $('metaPrivacyInput')?.value || 'public',
+      category: ($('metaCategoryInput')?.value || '').trim(),
+      tags: ($('metaTagsInput')?.value || '').trim(),
+      thumbnail: appState.meta?.thumbnail || '',
       startAt,
       sceneId: $('schedSceneSelect')?.value || appState.activeSceneId,
       action: $('schedActionSelect')?.value || 'notify',
       warned5: false,
       triggered: false,
     });
-    if ($('schedTitleInput')) $('schedTitleInput').value = '';
     saveState(); renderSchedules();
-    showToast(`Scheduled "${title}"!`, 'ok');
+    showToast(`Saved schedule "${title}" with thumb, desc & privacy!`, 'ok');
   });
   $('schedNotifyBtn')?.addEventListener('click', async () => {
     if (!window.RelayCastSchedule) return;

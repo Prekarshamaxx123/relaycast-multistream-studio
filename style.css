@@ -1272,6 +1272,18 @@ input:focus, select:focus { border-color: var(--accent); }
 .sched-actions { display: flex; gap: 4px; }
 .sched-actions .btn-xs { padding: 2px 6px; font-size: 0.64rem; }
 #schedDateInput { color-scheme: dark; background: rgba(7, 11, 20, 0.85); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; }
+.pro-card-body textarea {
+  width: 100%;
+  background: rgba(7, 11, 20, 0.85);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 0.76rem;
+  resize: vertical;
+}
+.pro-card-body textarea:focus { outline: none; border-color: var(--accent); }
 .code-box { white-space: pre-wrap; word-break: break-word; font-size: 0.78rem; line-height: 1.5; }
 .transport-bar { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 5px 6px; overflow-x: auto; scrollbar-width: none; }
 .transport-bar .control-group { gap: 2px; min-width: 0; }
