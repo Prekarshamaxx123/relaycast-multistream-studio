@@ -1208,6 +1208,7 @@ function sendWsFrame(socket, opcode, payload = Buffer.alloc(0)) {
 server.on('upgrade', (req, socket) => {
   const parsedUrl = new URL(req.url, 'http://localhost');
   if (parsedUrl.pathname !== '/ws/ingest') {
+    logVps('warn', 'WS', `Rejected WS path: ${parsedUrl.pathname}`);
     socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
     socket.destroy();
     return;
@@ -1215,6 +1216,7 @@ server.on('upgrade', (req, socket) => {
 
   const origin = (req.headers['origin'] || '').replace(/\/+$/, '');
   if (ALLOWED_ORIGINS.length > 0 && (!origin || !ALLOWED_ORIGINS.includes(origin))) {
+    logVps('warn', 'WS', `Rejected WS origin: ${origin || '(none)'}`);
     socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
     socket.destroy();
     return;
@@ -1224,6 +1226,7 @@ server.on('upgrade', (req, socket) => {
   const exp = wsTickets.get(ticket);
   wsTickets.delete(ticket); // strictly single-use
   if (!exp || Date.now() > exp) {
+    logVps('warn', 'WS', 'Rejected WS: invalid or expired ticket');
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
     return;
@@ -1239,15 +1242,18 @@ server.on('upgrade', (req, socket) => {
     .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0C5B11`)
     .digest('base64');
 
+  // Exact RFC 6455 terminator (\r\n\r\n) — no extra blank CRLF!
   socket.write(
     [
       'HTTP/1.1 101 Switching Protocols',
       'Upgrade: websocket',
       'Connection: Upgrade',
       `Sec-WebSocket-Accept: ${accept}`,
-      '\r\n',
+      '',
+      '',
     ].join('\r\n')
   );
+  logVps('info', 'WS', 'Browser WebSocket ingest connected');
 
   // Close any previous publisher to guarantee single active ingest
   if (state.activeWs && !state.activeWs.destroyed) {
