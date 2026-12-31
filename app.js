@@ -4372,16 +4372,35 @@ function renderInspector() {
   const addChromaBlock = (labelText) => {
     addSection('Green Screen / Chroma Key');
     addCheck(labelText, !!p.chromaEnabled, (v) => { p.chromaEnabled = v; });
+    const isIframeOnly = (s.type === 'website' || s.type === 'widget') && !websiteTabStreams.has(s.id);
     const isPicking = pickingChromaForSourceId === s.id;
     const pickBtn = document.createElement('button');
     pickBtn.type = 'button';
     pickBtn.className = `btn btn-xs ${isPicking ? 'btn-danger-ghost' : 'btn-primary'} full`;
     pickBtn.style.marginBottom = '6px';
-    pickBtn.textContent = isPicking ? 'Cancel Picking (Click Preview)' : 'Pick Color from Preview';
-    pickBtn.addEventListener('click', () => {
+    pickBtn.textContent = isPicking ? 'Cancel Picking (Click Preview)' : (isIframeOnly && typeof window.EyeDropper === 'function' ? 'Pick Color (Screen EyeDropper)' : 'Pick Color from Preview');
+    pickBtn.addEventListener('click', async () => {
       if (pickingChromaForSourceId === s.id) {
         setChromaPickingMode(null);
         renderInspector();
+        return;
+      }
+      // For un-captured Website/Widget iframes, canvas cannot read cross-origin iframe pixels —
+      // auto-launch the browser's native Screen EyeDropper so picking from 192.168.x.x / any site works immediately!
+      if (isIframeOnly && typeof window.EyeDropper === 'function') {
+        try {
+          const picked = await new window.EyeDropper().open();
+          if (picked?.sRGBHex) {
+            p.chromaEnabled = true;
+            p.chromaColor = picked.sRGBHex.toLowerCase();
+            saveState(); renderInspector();
+            showToast(`Picked ${p.chromaColor}! Click "Capture Tab (True Green Screen)" to remove it live on stream.`, 'ok');
+          }
+        } catch (_) {}
+        return;
+      }
+      if (isIframeOnly) {
+        showToast('Browsers block reading Website iframe pixels directly. Click "Capture Tab (True Green Screen)" first!', 'warn');
         return;
       }
       setChromaPickingMode(s.id);
