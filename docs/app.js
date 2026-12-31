@@ -287,8 +287,49 @@ let transitionAlpha = 1;
 let transitionFromSceneId = null;
 let smoothMicLevel = 0;
 let micFreqData = null;
+let fftSpectrumData = null; // REAL Web Audio FFT frequency bins (per-bar uneven real voice response!)
+let smoothBins = new Float32Array(32); // Smoothed 32 frequency bands (0..1)
 let waveTestUntil = 0; // Timestamp for "Test Wave" button preview
 let pickingChromaForSourceId = null; // Eyedropper mode: click canvas to sample exact BG color
+
+function sampleSpectrumBins(sensitivity = 1.8) {
+  // During "Test Wave" preview, generate organic asymmetric pseudo-speech peaks
+  if (Date.now() < waveTestUntil) {
+    const t = tickerOffset * 0.14;
+    for (let i = 0; i < 32; i++) {
+      const f1 = Math.pow(Math.abs(Math.sin(t * 1.1 + i * 0.93)), 2.2);
+      const f2 = Math.pow(Math.abs(Math.sin(t * 2.3 - i * 1.47)), 3.0);
+      const vocalBand = Math.exp(-Math.pow((i - 10) / 9, 2)); // stronger in mid-vocal bands
+      const target = Math.min(1, (f1 * 0.65 + f2 * 0.55) * (0.35 + vocalBand * 0.9));
+      smoothBins[i] = target > smoothBins[i] ? target * 0.65 + smoothBins[i] * 0.35 : smoothBins[i] * 0.8 + target * 0.2;
+    }
+    return smoothBins;
+  }
+  if (!media.analyser || appState.audio.micMuted || !hasActiveMic()) {
+    for (let i = 0; i < 32; i++) smoothBins[i] *= 0.78;
+    return smoothBins;
+  }
+  if (!fftSpectrumData || fftSpectrumData.length !== media.analyser.frequencyBinCount) {
+    fftSpectrumData = new Uint8Array(media.analyser.frequencyBinCount);
+  }
+  media.analyser.getByteFrequencyData(fftSpectrumData);
+  const total = fftSpectrumData.length;
+  // Logarithmic-ish mapping focused on human voice frequencies (bins 1 .. ~75% of spectrum)
+  const usable = Math.max(32, Math.floor(total * 0.72));
+  const sens = Math.max(0.5, Number(sensitivity) || 1.8);
+  for (let i = 0; i < 32; i++) {
+    const start = Math.floor(Math.pow(i / 32, 1.35) * usable);
+    const end = Math.max(start + 1, Math.floor(Math.pow((i + 1) / 32, 1.35) * usable));
+    let peak = 0;
+    for (let b = start; b < end && b < total; b++) {
+      if (fftSpectrumData[b] > peak) peak = fftSpectrumData[b];
+    }
+    // Non-linear boost so even soft speech creates clear tall/short organic variation!
+    const norm = Math.min(1, Math.pow((peak / 255) * sens, 0.78));
+    smoothBins[i] = norm > smoothBins[i] ? norm * 0.72 + smoothBins[i] * 0.28 : smoothBins[i] * 0.80 + norm * 0.20;
+  }
+  return smoothBins;
+}
 
 function drawRoundedRectPath(c, x, y, w, h, r) {
   const rad = Math.max(0, Math.min(r, Math.min(w, h) / 2));
@@ -404,263 +445,216 @@ function getDisplayVoiceLevel() {
   return sampleMicLevel();
 }
 
-function drawVoiceWaveBorder(x, y, w, h, accent, level, style, shape = 'rect', isAvatar = false, avatarRadius = 40) {
-  const SPEAK_GATE = 0.045;
-  // Strictly wave ONLY when actually speaking (or during Test Wave preview!)
+function drawVoiceWaveBorder(x, y, w, h, accent, level, style, shape = 'rect', isAvatar = false, avatarRadius = 40, waveOffset = 0, waveSensitivity = 1.8) {
+  const sens = Number(waveSensitivity) || 1.8;
+  const SPEAK_GATE = Math.max(0.012, 0.025 / Math.max(0.5, sens / 1.8)); // Scales with sensitivity so quiet voices trigger real uneven waves!
   if (style === 'off' || level < SPEAK_GATE) return;
-  const intensity = Math.min(1, (level - SPEAK_GATE) / 0.65);
+  const bins = sampleSpectrumBins(sens);
+  const intensity = Math.min(1, (level - SPEAK_GATE) / 0.55);
+  const off = Number(waveOffset) || 0; // negative = pull INWARD, positive = push OUTWARD!
+  const wx = x - off, wy = y - off, ww = Math.max(24, w + off * 2), wh = Math.max(24, h + off * 2);
   const cx = x + w / 2, cy = y + h / 2;
   const t = tickerOffset;
   ctx.save();
 
-  if (style === 'spin_neon') {
-    // Counter-rotating dual glowing neon arcs
-    const rOuter = isAvatar ? avatarRadius + 14 + intensity * 12 : Math.hypot(w, h) * 0.44;
-    const rInner = rOuter - 8;
+  if (style === 'inward_bars') {
+    ctx.save();
+    applyShapeClip(ctx, wx, wy, ww, wh, shape);
+    ctx.strokeStyle = accent; ctx.fillStyle = accent;
+    ctx.shadowColor = accent; ctx.shadowBlur = 8 + intensity * 12; ctx.lineCap = 'round';
+    if (shape === 'circle') {
+      const r = Math.max(12, Math.min(ww, wh) / 2 - 2);
+      const count = 32;
+      const maxLen = Math.max(12, r * 0.44);
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2;
+        const bin = bins[i % 32];
+        const len = 3 + bin * maxLen;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        ctx.lineTo(cx + Math.cos(a) * Math.max(4, r - len), cy + Math.sin(a) * Math.max(4, r - len));
+        ctx.lineWidth = 3.5; ctx.stroke();
+      }
+    } else {
+      const hCount = Math.max(12, Math.min(32, Math.floor(ww / 14)));
+      const vCount = Math.max(8, Math.min(20, Math.floor(wh / 14)));
+      const bw = 4;
+      const maxH = Math.max(12, Math.min(62, wh * 0.36));
+      const maxW = Math.max(12, Math.min(62, ww * 0.28));
+      for (let i = 0; i < hCount; i++) {
+        const bx = wx + 8 + (i / Math.max(1, hCount - 1)) * (ww - 16);
+        const bT = bins[(i * 2) % 32];
+        const bB = bins[(i * 2 + 11) % 32];
+        ctx.globalAlpha = 0.45 + bT * 0.55;
+        ctx.fillRect(bx - bw / 2, wy + 2, bw, Math.max(2, bT * maxH));
+        ctx.globalAlpha = 0.45 + bB * 0.55;
+        ctx.fillRect(bx - bw / 2, wy + wh - 2 - Math.max(2, bB * maxH), bw, Math.max(2, bB * maxH));
+      }
+      for (let i = 0; i < vCount; i++) {
+        const by = wy + 8 + (i / Math.max(1, vCount - 1)) * (wh - 16);
+        const bL = bins[(i * 3 + 5) % 32];
+        const bR = bins[(i * 3 + 19) % 32];
+        ctx.globalAlpha = 0.45 + bL * 0.55;
+        ctx.fillRect(wx + 2, by - bw / 2, Math.max(2, bL * maxW), bw);
+        ctx.globalAlpha = 0.45 + bR * 0.55;
+        ctx.fillRect(wx + ww - 2 - Math.max(2, bR * maxW), by - bw / 2, Math.max(2, bR * maxW), bw);
+      }
+    }
+    ctx.restore();
+    ctx.strokeStyle = accent; ctx.lineWidth = 2 + intensity * 2.5;
+    ctx.shadowColor = accent; ctx.shadowBlur = 10;
+    strokeShapeOutline(ctx, wx, wy, ww, wh, shape);
+  } else if (style === 'spin_neon') {
+    const rOuter = Math.max(16, (isAvatar ? avatarRadius + 14 : Math.min(ww, wh) * 0.48) + off);
+    const rInner = Math.max(10, rOuter - 9);
     const col2 = `hsl(${(t * 2.5 + 170) % 360}, 95%, 62%)`;
     ctx.lineCap = 'round';
     for (let k = 0; k < 2; k++) {
-      const a0 = t * (k === 0 ? 0.06 : -0.08) + k * Math.PI;
+      const a0 = t * (k === 0 ? 0.055 : -0.075) + k * Math.PI;
+      const bVal = bins[k === 0 ? 6 : 18];
       ctx.beginPath();
-      ctx.arc(cx, cy, k === 0 ? rOuter : rInner, a0, a0 + Math.PI * (0.65 + intensity * 0.35));
+      ctx.arc(cx, cy, k === 0 ? rOuter + bVal * 10 : rInner - bVal * 4, a0, a0 + Math.PI * (0.45 + bVal * 0.65));
       ctx.strokeStyle = k === 0 ? accent : col2;
       ctx.shadowColor = k === 0 ? accent : col2;
-      ctx.shadowBlur = 12 + intensity * 18;
-      ctx.lineWidth = 4 + intensity * 4;
+      ctx.shadowBlur = 10 + bVal * 22;
+      ctx.lineWidth = 3 + bVal * 6;
       ctx.stroke();
     }
   } else if (style === 'radial_eq') {
-    // 28 radial sunburst equalizer bars spinning around avatar/frame!
-    const baseR = isAvatar ? avatarRadius + 7 : Math.min(w, h) * 0.34;
-    const count = 28;
-    const spin = t * 0.015;
+    const baseR = Math.max(14, (isAvatar ? avatarRadius + 6 : Math.min(ww, wh) * 0.34) + off);
+    const count = 32;
+    const spin = t * 0.012;
     ctx.lineCap = 'round';
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + spin;
-      const amp = (0.35 + Math.abs(Math.sin(t * 0.16 + i * 0.85)) * 0.65) * intensity;
-      const len = 8 + amp * 28;
+      const bVal = bins[i];
+      const len = 3 + bVal * 42;
       const col = `hsl(${((i / count) * 140 + t * 2) % 360}, 92%, 62%)`;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(a) * baseR, cy + Math.sin(a) * baseR);
       ctx.lineTo(cx + Math.cos(a) * (baseR + len), cy + Math.sin(a) * (baseR + len));
-      ctx.strokeStyle = col;
-      ctx.shadowColor = col;
-      ctx.shadowBlur = 8;
-      ctx.lineWidth = 3.5;
-      ctx.stroke();
+      ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 8;
+      ctx.lineWidth = 3.2; ctx.stroke();
     }
   } else if (style === 'vinyl_ring') {
-    // Full 360-degree spinning multi-color halo ring
-    const r = isAvatar ? avatarRadius + 10 + intensity * 8 : Math.min(w, h) * 0.48;
-    const segs = 24;
-    const spin = t * 0.07;
+    const r = Math.max(14, (isAvatar ? avatarRadius + 10 : Math.min(ww, wh) * 0.46) + off);
+    const segs = 32;
+    const spin = t * 0.06;
     ctx.lineCap = 'round';
     for (let i = 0; i < segs; i++) {
+      const bVal = bins[i];
       const a0 = (i / segs) * Math.PI * 2 + spin;
-      const a1 = a0 + (Math.PI * 2) / segs * 0.72;
+      const a1 = a0 + ((Math.PI * 2) / segs) * (0.35 + bVal * 0.48);
       const col = `hsl(${(i * (360 / segs) + t * 4) % 360}, 95%, 60%)`;
       ctx.beginPath();
-      ctx.arc(cx, cy, r, a0, a1);
-      ctx.strokeStyle = col;
-      ctx.shadowColor = col;
-      ctx.shadowBlur = 12 + intensity * 12;
-      ctx.lineWidth = 5 + intensity * 6;
-      ctx.stroke();
+      ctx.arc(cx, cy, r + bVal * 10, a0, a1);
+      ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 10 + bVal * 14;
+      ctx.lineWidth = 2.5 + bVal * 9; ctx.stroke();
     }
   } else if (style === 'liquid_blob') {
-    // Morphing organic wobbly voice aura wave
-    const baseR = isAvatar ? avatarRadius + 12 + intensity * 10 : Math.min(w, h) * 0.46;
-    const pts = 48;
+    const baseR = Math.max(14, (isAvatar ? avatarRadius + 10 : Math.min(ww, wh) * 0.44) + off);
+    const pts = 32;
     ctx.beginPath();
     for (let i = 0; i <= pts; i++) {
-      const a = (i / pts) * Math.PI * 2;
-      const wobble = Math.sin(a * 5 + t * 0.14) * (6 + intensity * 14) + Math.cos(a * 3 - t * 0.09) * (4 + intensity * 10);
-      const rr = baseR + wobble;
-      const px = cx + Math.cos(a) * rr;
-      const py = cy + Math.sin(a) * rr;
+      const idx = i % pts;
+      const a = (idx / pts) * Math.PI * 2;
+      const bVal = bins[idx];
+      const rr = baseR + bVal * 28;
+      const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr;
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    ctx.strokeStyle = accent;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 14 + intensity * 16;
-    ctx.lineWidth = 3.5 + intensity * 3.5;
-    ctx.stroke();
+    ctx.strokeStyle = accent; ctx.shadowColor = accent; ctx.shadowBlur = 14 + intensity * 16;
+    ctx.lineWidth = 3 + intensity * 4; ctx.stroke();
   } else if (style === 'radar_sweep') {
-    // Spinning sonar radar sweep + expanding ripples
-    const maxR = isAvatar ? avatarRadius + 38 : Math.min(w, h) * 0.56;
+    const maxR = Math.max(20, (isAvatar ? avatarRadius + 38 : Math.min(ww, wh) * 0.56) + off);
     for (let k = 0; k < 2; k++) {
       const prog = ((t * 0.025 + k * 0.5) % 1);
-      const rr = (isAvatar ? avatarRadius : 16) + prog * (maxR - (isAvatar ? avatarRadius : 16));
-      ctx.beginPath();
-      ctx.arc(cx, cy, rr, 0, Math.PI * 2);
-      ctx.strokeStyle = accent;
-      ctx.globalAlpha = (1 - prog) * (0.45 + intensity * 0.5);
-      ctx.lineWidth = 2.5 + intensity * 2;
-      ctx.stroke();
+      const rr = (isAvatar ? avatarRadius : 16) + prog * Math.max(10, maxR - (isAvatar ? avatarRadius : 16));
+      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+      ctx.strokeStyle = accent; ctx.globalAlpha = (1 - prog) * (0.35 + intensity * 0.65);
+      ctx.lineWidth = 2 + intensity * 3; ctx.stroke();
     }
     const sa = t * 0.09;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, maxR, sa, sa + 0.55);
-    ctx.closePath();
-    ctx.fillStyle = accent;
-    ctx.globalAlpha = 0.24 * (0.4 + intensity * 0.6);
-    ctx.fill();
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, maxR, sa, sa + 0.55); ctx.closePath();
+    ctx.fillStyle = accent; ctx.globalAlpha = 0.25 * (0.3 + intensity * 0.7); ctx.fill();
   } else if (style === 'orbital') {
-    // Double counter-rotating satellite dot rings
-    const count = 12;
+    const count = 16;
     for (let ring = 0; ring < 2; ring++) {
-      const rx = isAvatar ? avatarRadius + 14 + ring * 14 + intensity * 8 : (w / 2) + 8 + ring * 10 + intensity * 6;
-      const ry = isAvatar ? avatarRadius + 14 + ring * 14 + intensity * 8 : (h / 2) + 8 + ring * 10 + intensity * 6;
+      const rx = Math.max(18, (isAvatar ? avatarRadius + 14 + ring * 14 : ww / 2 + 8 + ring * 10) + off);
+      const ry = Math.max(18, (isAvatar ? avatarRadius + 14 + ring * 14 : wh / 2 + 8 + ring * 10) + off);
       const dir = ring === 0 ? 0.045 : -0.055;
       for (let i = 0; i < count; i++) {
+        const bVal = bins[(i + ring * 8) % 32];
         const a = (i / count) * Math.PI * 2 + t * dir;
-        const dx = cx + Math.cos(a) * rx;
-        const dy = cy + Math.sin(a) * ry;
-        const dr = 3 + intensity * 4.5 + Math.sin(t * 0.16 + i) * 1.4;
-        ctx.beginPath();
-        ctx.arc(dx, dy, Math.max(2, dr), 0, Math.PI * 2);
+        const dx = cx + Math.cos(a) * rx, dy = cy + Math.sin(a) * ry;
+        const dr = 2 + bVal * 9;
+        ctx.beginPath(); ctx.arc(dx, dy, dr, 0, Math.PI * 2);
         ctx.fillStyle = ring === 0 ? accent : '#38bdf8';
-        ctx.shadowColor = ring === 0 ? accent : '#38bdf8';
-        ctx.shadowBlur = 10;
-        ctx.fill();
+        ctx.shadowColor = ring === 0 ? accent : '#38bdf8'; ctx.shadowBlur = 10; ctx.fill();
       }
     }
-  } else if (style === 'inward_bars') {
-    // Glowing equalizer bars shooting INWARD from all 4 borders (or radially inward on Circle!)
-    ctx.save();
-    applyShapeClip(ctx, x, y, w, h, shape);
-    ctx.strokeStyle = accent;
-    ctx.fillStyle = accent;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 10 + intensity * 12;
-    ctx.lineCap = 'round';
-    if (shape === 'circle') {
-      const r = Math.min(w, h) / 2 - 2;
-      const count = 32;
-      const maxLen = Math.max(10, r * 0.34);
-      for (let i = 0; i < count; i++) {
-        const a = (i / count) * Math.PI * 2;
-        const amp = (0.3 + Math.abs(Math.sin(t * 0.17 + i * 0.72)) * 0.7) * intensity;
-        const len = 5 + amp * maxLen;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
-        ctx.lineTo(cx + Math.cos(a) * (r - len), cy + Math.sin(a) * (r - len));
-        ctx.lineWidth = 3.5;
-        ctx.stroke();
-      }
-    } else {
-      const pad = 4;
-      const hCount = Math.max(10, Math.floor(w / 16));
-      const vCount = Math.max(6, Math.floor(h / 16));
-      const bw = 4;
-      const maxH = Math.max(10, Math.min(44, h * 0.28));
-      const maxW = Math.max(10, Math.min(44, w * 0.22));
-      // Top & Bottom borders pointing INWARD
-      for (let i = 0; i < hCount; i++) {
-        const bx = x + 10 + (i / Math.max(1, hCount - 1)) * (w - 20);
-        const ampT = (0.28 + Math.abs(Math.sin(t * 0.18 + i * 0.68)) * 0.72) * intensity;
-        const ampB = (0.28 + Math.abs(Math.sin(t * 0.16 + i * 0.74 + 1.4)) * 0.72) * intensity;
-        const lT = 4 + ampT * maxH;
-        const lB = 4 + ampB * maxH;
-        ctx.globalAlpha = 0.55 + ampT * 0.45;
-        ctx.fillRect(bx - bw / 2, y + pad, bw, lT);
-        ctx.globalAlpha = 0.55 + ampB * 0.45;
-        ctx.fillRect(bx - bw / 2, y + h - pad - lB, bw, lB);
-      }
-      // Left & Right borders pointing INWARD
-      for (let i = 0; i < vCount; i++) {
-        const by = y + 10 + (i / Math.max(1, vCount - 1)) * (h - 20);
-        const ampL = (0.28 + Math.abs(Math.sin(t * 0.17 + i * 0.8 + 0.7)) * 0.72) * intensity;
-        const ampR = (0.28 + Math.abs(Math.sin(t * 0.19 + i * 0.65 + 2.1)) * 0.72) * intensity;
-        const lL = 4 + ampL * maxW;
-        const lR = 4 + ampR * maxW;
-        ctx.globalAlpha = 0.55 + ampL * 0.45;
-        ctx.fillRect(x + pad, by - bw / 2, lL, bw);
-        ctx.globalAlpha = 0.55 + ampR * 0.45;
-        ctx.fillRect(x + w - pad - lR, by - bw / 2, lR, bw);
-      }
-    }
-    ctx.restore();
-    // Crisp glowing border frame on top
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 2.5 + intensity * 3;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 10;
-    strokeShapeOutline(ctx, x, y, w, h, shape);
   } else if (style === 'bars') {
-    const barCount = 18;
-    const bw = Math.max(4, Math.floor((w - 28) / barCount) - 3);
+    const barCount = 28;
+    const bw = Math.max(3, Math.floor((ww - 24) / barCount) - 3);
     const totalW = barCount * (bw + 3);
-    const startX = x + (w - totalW) / 2;
-    const baseY = y + h - 10;
+    const startX = wx + (ww - totalW) / 2;
+    const baseY = wy + wh - 8;
     for (let i = 0; i < barCount; i++) {
-      const wave = Math.abs(Math.sin(t * 0.14 + i * 0.65));
-      const bh = Math.max(4, Math.round((8 + wave * 36) * (0.3 + intensity * 1.1)));
-      ctx.fillStyle = accent;
-      ctx.shadowColor = accent;
-      ctx.shadowBlur = 8;
-      ctx.globalAlpha = 0.65 + intensity * 0.35;
+      const bVal = bins[i % 32];
+      const bh = Math.max(2, Math.round(bVal * Math.min(72, wh * 0.45)));
+      ctx.fillStyle = accent; ctx.shadowColor = accent; ctx.shadowBlur = 6;
+      ctx.globalAlpha = 0.55 + bVal * 0.45;
       ctx.fillRect(startX + i * (bw + 3), baseY - bh, bw, bh);
     }
   } else if (style === 'soundwave') {
+    // True jagged live waveform straight from audio frequency bins!
     ctx.beginPath();
-    const midY = y + h - 18;
-    const steps = 40;
-    for (let i = 0; i <= steps; i++) {
-      const px = x + 12 + (i / steps) * (w - 24);
-      const env = Math.sin((i / steps) * Math.PI);
-      const py = midY + Math.sin(t * 0.22 + i * 0.58) * (7 + intensity * 26) * env;
+    const midY = wy + wh - 20;
+    const steps = 32;
+    for (let i = 0; i < steps; i++) {
+      const px = wx + 10 + (i / (steps - 1)) * (ww - 20);
+      const sign = i % 2 === 0 ? 1 : -1;
+      const py = midY + sign * bins[i] * Math.min(44, wh * 0.28);
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 3 + intensity * 2.5;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 12 + intensity * 18;
-    ctx.stroke();
+    ctx.strokeStyle = accent; ctx.lineWidth = 2.8 + intensity * 2.5;
+    ctx.shadowColor = accent; ctx.shadowBlur = 12 + intensity * 16; ctx.stroke();
   } else if (style === 'rainbow') {
     const hue = (t * 4) % 360;
     const col = `hsl(${hue}, 95%, 62%)`;
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 3.5 + intensity * 9;
-    ctx.shadowColor = col;
-    ctx.shadowBlur = 14 + intensity * 28;
-    strokeShapeOutline(ctx, x, y, w, h, shape);
+    ctx.strokeStyle = col; ctx.lineWidth = 3 + intensity * 9;
+    ctx.shadowColor = col; ctx.shadowBlur = 14 + intensity * 26;
+    strokeShapeOutline(ctx, wx, wy, ww, wh, shape);
   } else if (style === 'brackets') {
-    const bl = Math.max(18, Math.min(w, h) * 0.24);
-    const pad = 4 + intensity * 7;
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 3.5 + intensity * 4;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 10 + intensity * 22;
+    const bl = Math.max(18, Math.min(ww, wh) * 0.24);
+    const pad = 2 + intensity * 6;
+    ctx.strokeStyle = accent; ctx.lineWidth = 3 + intensity * 4;
+    ctx.shadowColor = accent; ctx.shadowBlur = 10 + intensity * 20;
     ctx.beginPath();
-    ctx.moveTo(x - pad, y - pad + bl); ctx.lineTo(x - pad, y - pad); ctx.lineTo(x - pad + bl, y - pad);
-    ctx.moveTo(x + w + pad - bl, y - pad); ctx.lineTo(x + w + pad, y - pad); ctx.lineTo(x + w + pad, y - pad + bl);
-    ctx.moveTo(x - pad, y + h + pad - bl); ctx.lineTo(x - pad, y + h + pad); ctx.lineTo(x - pad + bl, y + h + pad);
-    ctx.moveTo(x + w + pad - bl, y + h + pad); ctx.lineTo(x + w + pad, y + h + pad); ctx.lineTo(x + w + pad, y + h + pad - bl);
+    ctx.moveTo(wx - pad, wy - pad + bl); ctx.lineTo(wx - pad, wy - pad); ctx.lineTo(wx - pad + bl, wy - pad);
+    ctx.moveTo(wx + ww + pad - bl, wy - pad); ctx.lineTo(wx + ww + pad, wy - pad); ctx.lineTo(wx + ww + pad, wy - pad + bl);
+    ctx.moveTo(wx - pad, wy + wh + pad - bl); ctx.lineTo(wx - pad, wy + wh + pad); ctx.lineTo(wx - pad + bl, wy + wh + pad);
+    ctx.moveTo(wx + ww + pad - bl, wy + wh + pad); ctx.lineTo(wx + ww + pad, wy + wh + pad); ctx.lineTo(wx + ww + pad, wy + wh + pad - bl);
     ctx.stroke();
   } else {
-    // Classic pulse / glowing ring
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 3 + intensity * 8;
-    ctx.shadowColor = accent;
-    ctx.shadowBlur = 12 + intensity * 26;
+    ctx.strokeStyle = accent; ctx.lineWidth = 3 + intensity * 8;
+    ctx.shadowColor = accent; ctx.shadowBlur = 12 + intensity * 26;
     ctx.globalAlpha = 0.6 + intensity * 0.4;
-    strokeShapeOutline(ctx, x, y, w, h, shape);
+    strokeShapeOutline(ctx, wx, wy, ww, wh, shape);
     if (style === 'ring') {
       const expand = 5 + intensity * 14;
-      ctx.shadowBlur = 0;
-      ctx.lineWidth = 2;
+      ctx.shadowBlur = 0; ctx.lineWidth = 2;
       ctx.globalAlpha = (1 - intensity * 0.3) * 0.55;
-      strokeShapeOutline(ctx, x - expand, y - expand, w + expand * 2, h + expand * 2, shape);
+      strokeShapeOutline(ctx, wx - expand, wy - expand, ww + expand * 2, wh + expand * 2, shape);
     }
   }
   ctx.restore();
 }
 
 function drawAvatarFallback(s, p, level) {
-  const SPEAK_GATE = 0.045;
+  const sens = Number(p.waveSensitivity) || 1.8;
+  const SPEAK_GATE = Math.max(0.012, 0.025 / Math.max(0.5, sens / 1.8));
   const isSpeaking = level >= SPEAK_GATE;
   const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
   const accent = p.borderColor || '#6366f1';
@@ -682,7 +676,7 @@ function drawAvatarFallback(s, p, level) {
 
   // Render ALL creative spinning/wave animations right around avatar when speaking!
   if (style !== 'off' && isSpeaking) {
-    drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, style, shape, true, radius);
+    drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, style, shape, true, radius, p.waveOffset ?? 0, p.waveSensitivity ?? 1.8);
   }
 
   // Circular profile logo
@@ -2324,7 +2318,7 @@ function renderSource(s, isExportFrame) {
         strokeShapeOutline(ctx, s.x, s.y, s.w, s.h, shape);
       }
       if (p.waveStyle && p.waveStyle !== 'off') {
-        drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, p.waveStyle, shape);
+        drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, p.waveStyle, shape, false, 40, p.waveOffset ?? 0, p.waveSensitivity ?? 1.8);
       }
     } else {
       drawAvatarFallback(s, p, level);
@@ -3654,6 +3648,8 @@ function renderInspector() {
       showToast('Testing voice wave animation...', 'info');
     });
     dyn.appendChild(testWaveBtn);
+    addSlider('Wave Border Offset (In / Out)', Number(p.waveOffset ?? 0), -40, 40, 1, 'px', (v) => { p.waveOffset = v; waveTestUntil = Date.now() + 2000; });
+    addSlider('Wave Sensitivity (Soft Voice)', Number(p.waveSensitivity ?? 1.8), 0.5, 4.5, 0.1, 'x', (v) => { p.waveSensitivity = v; });
     addField('Avatar Initials (Cam Off)', `<input type="text" maxlength="3" value="${escapeHtml(p.avatarText || 'RC')}" />`).addEventListener('input', (e) => { p.avatarText = e.target.value; saveState(); });
     const avBtn = document.createElement('label');
     avBtn.className = 'btn btn-xs btn-ghost file-btn full';
@@ -3770,7 +3766,10 @@ function ensureAudioGraph() {
     media.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     media.audioDest = media.audioCtx.createMediaStreamDestination();
     media.analyser = media.audioCtx.createAnalyser();
-    media.analyser.fftSize = 256;
+    media.analyser.fftSize = 512;
+    media.analyser.smoothingTimeConstant = 0.55;
+    media.analyser.minDecibels = -85;
+    media.analyser.maxDecibels = -18;
   }
 }
 function connectAudioTrack(stream, kind) {
