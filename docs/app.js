@@ -265,16 +265,23 @@ function rgbToHex(r, g, b) {
 }
 
 function sampleMicLevel() {
-  if (!media.analyser || appState.audio.micMuted) {
+  if (!media.analyser || appState.audio.micMuted || (!media.micStream && !(media.camStream && media.camStream.getAudioTracks().length))) {
     smoothMicLevel *= 0.85;
     return smoothMicLevel;
   }
-  if (!micFreqData) micFreqData = new Uint8Array(media.analyser.frequencyBinCount);
-  media.analyser.getByteFrequencyData(micFreqData);
-  let sum = 0;
-  for (let i = 0; i < micFreqData.length; i++) sum += micFreqData[i];
-  const raw = Math.min(1, (sum / micFreqData.length) / 95);
-  smoothMicLevel = raw > smoothMicLevel ? raw * 0.65 + smoothMicLevel * 0.35 : smoothMicLevel * 0.84 + raw * 0.16;
+  if (!micFreqData || micFreqData.length !== media.analyser.fftSize) {
+    micFreqData = new Uint8Array(media.analyser.fftSize);
+  }
+  // Time-domain RMS is far more accurate for human voice than averaging all FFT bins
+  media.analyser.getByteTimeDomainData(micFreqData);
+  let sumSq = 0;
+  for (let i = 0; i < micFreqData.length; i++) {
+    const v = (micFreqData[i] - 128) / 128;
+    sumSq += v * v;
+  }
+  const rms = Math.sqrt(sumSq / micFreqData.length);
+  const raw = Math.min(1, rms * 3.8);
+  smoothMicLevel = raw > smoothMicLevel ? raw * 0.65 + smoothMicLevel * 0.35 : smoothMicLevel * 0.82 + raw * 0.18;
   return smoothMicLevel;
 }
 
@@ -761,14 +768,17 @@ function pushWidgetUpdate() {
 // Hidden DOM-attached media elements so browsers reliably decode video frames
 const media = {
   camStream: null,
+  micStream: null,
   screenStream: null,
   camVideo: document.createElement('video'),
   screenVideo: document.createElement('video'),
   audioCtx: null,
   audioDest: null,
   micGain: null,
+  micSourceNode: null,
   screenGain: null,
   analyser: null,
+  meterRunning: false,
 };
 [media.camVideo, media.screenVideo].forEach((v) => {
   v.muted = true;
@@ -925,6 +935,13 @@ function renderStats() {
   updateLiveHud();
 }
 
+function hasActiveMic() {
+  return !!(
+    (media.micStream && media.micStream.getAudioTracks().length) ||
+    (media.camStream && media.camStream.getAudioTracks().length)
+  );
+}
+
 function updateLiveHud() {
   const liveChip = $('hudLiveChip');
   if (!liveChip) return;
@@ -932,9 +949,11 @@ function updateLiveHud() {
   liveChip.classList.toggle('live', !!live.active);
   $('hudLiveTime').textContent = live.active ? `LIVE ${formatHms(curSec)}` : 'OFFLINE';
 
-  const hasMic = !!(media.camStream && media.camStream.getAudioTracks().length && !appState.audio.micMuted);
-  $('hudMicChip').classList.toggle('ok', hasMic);
-  $('hudMicChip').classList.toggle('warn', !!(media.camStream && appState.audio.micMuted));
+  const micActive = hasActiveMic();
+  $('hudMicChip').classList.toggle('ok', micActive && !appState.audio.micMuted);
+  $('hudMicChip').classList.toggle('warn', micActive && appState.audio.micMuted);
+  const startBtn = $('startMicOnlyBtn');
+  if (startBtn) startBtn.textContent = micActive ? 'Stop Microphone' : 'Start Microphone';
 
   $('hudCamChip').classList.toggle('ok', !!media.camStream);
   $('hudScrChip').classList.toggle('ok', !!media.screenStream);
@@ -2080,7 +2099,10 @@ $('propDupBtn').addEventListener('click', () => {
 });
 
 $('hudMicChip').addEventListener('click', () => {
-  if (!media.camStream) return showToast('Start Camera first to use Mic.', 'warn');
+  if (!hasActiveMic()) {
+    toggleMicCapture();
+    return;
+  }
   appState.audio.micMuted = !appState.audio.micMuted;
   applyAudioUi(); saveState(); updateLiveHud();
   showToast(appState.audio.micMuted ? 'Mic muted' : 'Mic active', appState.audio.micMuted ? 'warn' : 'ok');
@@ -2582,28 +2604,38 @@ function ensureAudioGraph() {
 function connectAudioTrack(stream, kind) {
   if (!stream.getAudioTracks().length) return;
   ensureAudioGraph();
-  const src = media.audioCtx.createMediaStreamSource(stream);
-  const gain = media.audioCtx.createGain();
   if (kind === 'mic') {
+    if (media.micSourceNode) { try { media.micSourceNode.disconnect(); } catch (_) {} media.micSourceNode = null; }
+    const src = media.audioCtx.createMediaStreamSource(stream);
+    media.micSourceNode = src;
+    const gain = media.audioCtx.createGain();
     gain.gain.value = appState.audio.micMuted ? 0 : appState.audio.micVol / 100;
     media.micGain = gain;
     src.connect(gain); gain.connect(media.analyser); gain.connect(media.audioDest);
     startAudioMeter();
   } else {
+    const src = media.audioCtx.createMediaStreamSource(stream);
+    const gain = media.audioCtx.createGain();
     gain.gain.value = appState.audio.screenMuted ? 0 : appState.audio.screenVol / 100;
     media.screenGain = gain;
     src.connect(gain); gain.connect(media.audioDest);
   }
   if (media.audioCtx.state === 'suspended') media.audioCtx.resume().catch(() => {});
 }
+
 function startAudioMeter() {
-  if (!media.analyser) return;
-  const data = new Uint8Array(media.analyser.frequencyBinCount);
+  if (media.meterRunning || !media.analyser) return;
+  media.meterRunning = true;
   const loop = () => {
-    if (!media.camStream) { $('audioMeterFill').style.width = '0%'; return; }
-    media.analyser.getByteFrequencyData(data);
-    const avg = data.reduce((a, b) => a + b, 0) / data.length;
-    const pct = appState.audio.micMuted ? 0 : Math.min(100, Math.round((avg / 140) * 100));
+    if (!hasActiveMic()) {
+      media.meterRunning = false;
+      $('audioMeterFill').style.width = '0%';
+      const hb = $('hudMicBar');
+      if (hb) hb.style.width = '0%';
+      return;
+    }
+    const level = sampleMicLevel();
+    const pct = appState.audio.micMuted ? 0 : Math.min(100, Math.round(level * 100));
     $('audioMeterFill').style.width = `${pct}%`;
     const hb = $('hudMicBar');
     if (hb) hb.style.width = `${pct}%`;
@@ -2611,6 +2643,68 @@ function startAudioMeter() {
   };
   loop();
 }
+
+async function refreshMicDevices() {
+  const sel = $('micDeviceSelect');
+  if (!sel || !navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const mics = devs.filter((d) => d.kind === 'audioinput');
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">Default Microphone</option>';
+    mics.forEach((m, i) => {
+      const opt = document.createElement('option');
+      opt.value = m.deviceId;
+      opt.textContent = m.label || `Microphone ${i + 1}`;
+      sel.appendChild(opt);
+    });
+    if (prev && mics.some((m) => m.deviceId === prev)) sel.value = prev;
+  } catch (_) {}
+}
+
+async function toggleMicCapture() {
+  // Resume AudioContext synchronously inside user click gesture
+  ensureAudioGraph();
+  if (media.audioCtx.state === 'suspended') media.audioCtx.resume().catch(() => {});
+
+  if (media.micStream) {
+    media.micStream.getTracks().forEach((t) => t.stop());
+    media.micStream = null;
+    updateLiveHud();
+    showToast('Microphone stopped.', 'info');
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showToast('Microphone requires HTTPS or localhost.', 'err');
+    return;
+  }
+  try {
+    const deviceId = $('micDeviceSelect')?.value || '';
+    const audioConstraint = deviceId
+      ? { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      : { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
+    media.micStream = stream;
+    appState.audio.micMuted = false;
+    connectAudioTrack(stream, 'mic');
+    await refreshMicDevices();
+    applyAudioUi();
+    updateLiveHud();
+    showToast('Microphone active!', 'ok');
+  } catch (err) {
+    logEvent('error', 'Microphone', err.message);
+    showToast(err.name === 'NotAllowedError' ? 'Microphone permission denied. Allow mic in browser settings.' : `Mic error: ${err.message}`, 'err');
+  }
+}
+
+$('startMicOnlyBtn').addEventListener('click', toggleMicCapture);
+$('micDeviceSelect').addEventListener('change', async () => {
+  if (media.micStream) {
+    media.micStream.getTracks().forEach((t) => t.stop());
+    media.micStream = null;
+    await toggleMicCapture();
+  }
+});
 function applyAudioUi() {
   $('micVolSlider').value = appState.audio.micVol;
   $('screenVolSlider').value = appState.audio.screenVol;
@@ -3211,6 +3305,7 @@ function refreshAllUi() {
   renderLogs();
   renderVideoLibrary();
   updateStudioModeUi();
+  refreshMicDevices();
   if (appState.chatUrl && $('chatUrlInput')) {
     $('chatUrlInput').value = appState.chatUrl;
   }
