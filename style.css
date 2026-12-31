@@ -484,6 +484,24 @@ code, pre {
 .sub-pane { display: none; flex-direction: column; gap: 8px; flex: 1; min-height: 0; overflow-y: auto; }
 .sub-pane.active { display: flex; }
 
+.tpl-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  border: 1px solid #263147;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  text-align: center;
+  background: #0d1424;
+}
+.tpl-thumb .t-main { font-size: 0.78rem; font-weight: 700; color: #f8fafc; line-height: 1.1; }
+.tpl-thumb .t-sub { font-size: 0.56rem; color: #a5b4fc; margin-top: 2px; }
+
 .preset-card {
   display: flex;
   flex-direction: column;
