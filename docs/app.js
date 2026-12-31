@@ -4565,6 +4565,39 @@ function renderInspector() {
     inp.addEventListener('input', (e) => { onChange(e.target.value); saveState(); });
     return inp;
   };
+  const addEnhanceBlock = () => {
+    addSection('HD Enhance (StreamYard Style)');
+    const presets = {
+      off: { brightness: 100, contrast: 100, saturate: 100 },
+      studio: { brightness: 108, contrast: 112, saturate: 110 },
+      lowlight: { brightness: 124, contrast: 114, saturate: 108 },
+      warm: { brightness: 106, contrast: 110, saturate: 118 },
+      crisp: { brightness: 102, contrast: 120, saturate: 106 },
+      vivid: { brightness: 106, contrast: 116, saturate: 132 },
+    };
+    addSelect('Enhance Preset', p.enhancePreset || 'off', [
+      ['off', 'Off (Original)'],
+      ['studio', 'HD Studio (Balanced Pop)'],
+      ['lowlight', 'Low-Light Boost (Brighter)'],
+      ['warm', 'Cinema Warm'],
+      ['crisp', 'Crisp Sharp (Text / Details)'],
+      ['vivid', 'High Contrast / Vivid'],
+    ], (v) => {
+      p.enhancePreset = v;
+      const pr = presets[v] || presets.off;
+      p.brightness = pr.brightness;
+      p.contrast = pr.contrast;
+      p.saturate = pr.saturate;
+      saveState();
+      renderInspector();
+    });
+    if (s.type === 'camera') {
+      addCheck('Mirror Camera (Flip Horizontal)', !!p.flipH, (v) => { p.flipH = v; });
+    }
+    addSlider('Brightness', Number(p.brightness ?? 100), 60, 160, 1, '%', (v) => { p.brightness = v; });
+    addSlider('Contrast', Number(p.contrast ?? 100), 60, 160, 1, '%', (v) => { p.contrast = v; });
+    addSlider('Saturation', Number(p.saturate ?? 100), 0, 180, 1, '%', (v) => { p.saturate = v; });
+  };
   const addWaveColorBlock = () => {
     addSelect('Wave Color Mode', p.waveColorMode || 'single', [
       ['single', 'Single Color'],
@@ -4846,6 +4879,7 @@ function renderInspector() {
     });
     dyn.appendChild(avBtn);
     addChromaBlock('Green Screen (Remove BG)');
+    addEnhanceBlock();
   } else if (s.type === 'video') {
     addSection('Video File (Upload or Library)');
     const upVidBtn = document.createElement('label');
@@ -4953,6 +4987,7 @@ function renderInspector() {
     addSlider('Border Width', Number(p.borderWidth) || 0, 0, 20, 1, 'px', (v) => { p.borderWidth = v; });
     addColor('Border Color', p.borderColor || '#6366f1', (v) => { p.borderColor = v; });
     addChromaBlock('Remove BG Color (Chroma)');
+    addEnhanceBlock();
   } else if (s.type === 'widget') {
     addSection('Browser Widget (URL or Local HTML)');
     mountLocalHtmlButtons(dyn, p, s);
@@ -5836,18 +5871,23 @@ async function toggleCamera() {
   if (!navigator.mediaDevices?.getUserMedia) return showToast('Camera API requires HTTPS or localhost.', 'err');
   try {
     // Strictly VIDEO ONLY — Mic is controlled separately via Audio / Mic toggle!
+    // Request Full HD 1080p ideal so HD webcams capture at native sharpness instead of soft 720p/480p.
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60, max: 60 } },
+      video: { width: { ideal: 1920, max: 3840 }, height: { ideal: 1080, max: 2160 }, frameRate: { ideal: 60, max: 60 } },
       audio: false,
     });
+    const vTrack = stream.getVideoTracks()[0];
+    if (vTrack && 'contentHint' in vTrack) { try { vTrack.contentHint = 'motion'; } catch (_) {} }
     media.camStream = stream;
     media.camVideo.srcObject = stream;
     await media.camVideo.play().catch(() => {});
+    const set = vTrack?.getSettings?.() || {};
+    const resLabel = set.width && set.height ? `${set.width}×${set.height}@${Math.round(set.frameRate || 30)}fps` : 'HD';
     ensureMediaSourceVisible('camera');
     $('toggleCamLabel').textContent = 'Stop Cam';
     updateHomeProgress();
     updateLiveHud();
-    showToast('Camera active (video only — use Mic button for audio).', 'ok');
+    showToast(`Camera active (${resLabel} — video only).`, 'ok');
   } catch (err) {
     showToast(err.name === 'NotAllowedError' ? 'Camera permission denied.' : `Camera error: ${err.message}`, 'err');
   }
@@ -6333,7 +6373,10 @@ function startRecorderOnWs(mime) {
     try { tracks[0].contentHint = 'detail'; } catch (_) {}
   }
   if (media.audioDest?.stream.getAudioTracks().length) media.audioDest.stream.getAudioTracks().forEach((t) => tracks.push(t));
-  const opts = { videoBitsPerSecond: p.videoBps, audioBitsPerSecond: p.audioBps }; if (mime) opts.mimeType = mime;
+  // Boost VP8 bitrate slightly (e.g. Firefox fallback) so text/camera stay crisp like H.264/VP9
+  const isVp8 = /codecs=vp8/i.test(mime || '') || mime === 'video/webm';
+  const vBps = isVp8 ? Math.min(7_500_000, Math.round(p.videoBps * 1.25)) : p.videoBps;
+  const opts = { videoBitsPerSecond: vBps, audioBitsPerSecond: p.audioBps }; if (mime) opts.mimeType = mime;
   const rec = new MediaRecorder(new MediaStream(tracks), opts);
   rec.ondataavailable = (ev) => {
     if (!live.active || !ev.data?.size || !live.ws || live.ws.readyState !== WebSocket.OPEN) return;
@@ -6474,6 +6517,8 @@ async function stopLive() {
     logEvent('info', 'Stream', `Ended live stream (${formatHms(dur)}).`);
     saveState();
   }
+  // Restore full native HD preview canvas resolution after ending a lower-res stream
+  if (canvas) { canvas.width = Math.round(BASE_W * PREVIEW_SCALE); canvas.height = Math.round(BASE_H * PREVIEW_SCALE); }
   live.active = false; clearInterval(live.clockTimer); clearInterval(live.statusTimer);
   if (live.recorder) { try { live.recorder.stop(); } catch (_) {} live.recorder = null; }
   if (live.ws) { try { live.ws.close(); } catch (_) {} live.ws = null; }

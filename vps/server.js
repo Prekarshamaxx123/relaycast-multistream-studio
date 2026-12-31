@@ -715,7 +715,7 @@ function spawnBrowserFeeder() {
   const outW = Math.max(640, Math.min(1920, (parseInt(q.width, 10) || 1280) & ~1));
   const outH = Math.max(360, Math.min(1920, (parseInt(q.height, 10) || 720) & ~1));
   const outFps = Math.max(15, Math.min(60, parseInt(q.fps, 10) || 30));
-  const outKbps = Math.max(500, Math.min(6500, parseInt(q.videoKbps, 10) || 3500));
+  const outKbps = Math.max(500, Math.min(8000, parseInt(q.videoKbps, 10) || 3500));
   const maxKbps = Math.round(outKbps * 1.15);
   const bufKbps = outKbps * 2;
   const gop = outFps * 2;
