@@ -1268,10 +1268,7 @@ function renderStats() {
 }
 
 function hasActiveMic() {
-  return !!(
-    (media.micStream && media.micStream.getAudioTracks().length) ||
-    (media.camStream && media.camStream.getAudioTracks().length)
-  );
+  return !!(media.micStream && media.micStream.getAudioTracks().length);
 }
 
 function updateLiveHud() {
@@ -1285,6 +1282,10 @@ function updateLiveHud() {
   $('hudMicChip').classList.toggle('ok', micActive && !appState.audio.micMuted);
   $('hudMicChip').classList.toggle('warn', micActive && appState.audio.micMuted);
   const startBtn = $('startMicOnlyBtn');
+  if ($('toggleMicTransportBtn')) {
+    $('toggleMicTransportBtn').classList.toggle('btn-primary', micActive && !appState.audio.micMuted);
+    if ($('toggleMicTransportLabel')) $('toggleMicTransportLabel').textContent = micActive ? 'Mic On' : 'Mic';
+  }
   if (startBtn) startBtn.textContent = micActive ? 'Stop Microphone' : 'Start Microphone';
 
   $('hudCamChip').classList.toggle('ok', !!media.camStream);
@@ -5036,28 +5037,27 @@ async function toggleCamera() {
     media.camStream.getTracks().forEach((t) => t.stop());
     media.camStream = null;
     media.camVideo.srcObject = null;
-    $('toggleCamLabel').textContent = 'Camera';
+    $('toggleCamLabel').textContent = 'Cam';
     updateHomeProgress();
+    updateLiveHud();
     showToast('Camera stopped.', 'info');
     return;
   }
   if (!navigator.mediaDevices?.getUserMedia) return showToast('Camera API requires HTTPS or localhost.', 'err');
   try {
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: true });
-    } catch (_) {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false });
-      showToast('Mic unavailable — camera started video-only.', 'warn');
-    }
+    // Strictly VIDEO ONLY — Mic is controlled separately via Audio / Mic toggle!
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      audio: false,
+    });
     media.camStream = stream;
     media.camVideo.srcObject = stream;
     await media.camVideo.play().catch(() => {});
-    if (stream.getAudioTracks().length) connectAudioTrack(stream, 'mic');
     ensureMediaSourceVisible('camera');
     $('toggleCamLabel').textContent = 'Stop Cam';
     updateHomeProgress();
-    showToast('Camera active!', 'ok');
+    updateLiveHud();
+    showToast('Camera active (video only — use Mic button for audio).', 'ok');
   } catch (err) {
     showToast(err.name === 'NotAllowedError' ? 'Camera permission denied.' : `Camera error: ${err.message}`, 'err');
   }
@@ -5099,6 +5099,7 @@ async function toggleScreen() {
 }
 
 $('toggleCamBtn').addEventListener('click', toggleCamera);
+$('toggleMicTransportBtn')?.addEventListener('click', () => toggleMicCapture(false));
 $('toggleScreenBtn').addEventListener('click', toggleScreen);
 $('streamModeSelect').addEventListener('change', (e) => { appState.streamMode = e.target.value; saveState(); });
 $('qualityModeSelect').addEventListener('change', (e) => {
