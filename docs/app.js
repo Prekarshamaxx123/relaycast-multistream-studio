@@ -7438,13 +7438,17 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   }
   if ($('metaTitleInput')) {
     $('metaTitleInput').value = appState.meta.title || '';
+    if ($('metaDescInput')) $('metaDescInput').value = appState.meta.description || '';
+    if ($('metaPrivacyInput')) $('metaPrivacyInput').value = appState.meta.privacy || 'public';
     $('metaCategoryInput').value = appState.meta.category || '';
     $('metaTagsInput').value = appState.meta.tags || '';
     $('metaTitleInput').addEventListener('input', (e) => { appState.meta.title = e.target.value; saveState(); renderPreStreamChecklist(); });
+    $('metaDescInput')?.addEventListener('input', (e) => { appState.meta.description = e.target.value; saveState(); });
+    $('metaPrivacyInput')?.addEventListener('change', (e) => { appState.meta.privacy = e.target.value; saveState(); });
     $('metaCategoryInput').addEventListener('input', (e) => { appState.meta.category = e.target.value; saveState(); });
     $('metaTagsInput').addEventListener('input', (e) => { appState.meta.tags = e.target.value; saveState(); });
     $('copyMetaBtn')?.addEventListener('click', () => {
-      const txt = `Title: ${appState.meta.title}\nCategory: ${appState.meta.category}\nTags: ${appState.meta.tags}`;
+      const txt = `Title: ${appState.meta.title || ''}\nDescription: ${appState.meta.description || ''}\nPrivacy: ${appState.meta.privacy || 'public'}\nCategory: ${appState.meta.category || ''}\nTags: ${appState.meta.tags || ''}`;
       copyToClipboard(txt, 'Stream metadata');
     });
   }
