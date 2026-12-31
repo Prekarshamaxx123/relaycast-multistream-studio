@@ -12,6 +12,8 @@ let BASE_W = 1280;
 let BASE_H = 720;
 let drawModeOn = false;
 let drawingNow = false;
+let copiedSourceStyle = null;
+const sourceAnimStart = new Map(); // sourceId -> timestamp for entrance animation
 
 const PRESETS = {
   youtube: 'rtmp://a.rtmp.youtube.com/live2',
@@ -2282,7 +2284,27 @@ function renderSource(s, isExportFrame) {
   if (!s.visible) return;
   const p = s.props || {};
   ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, (s.opacity ?? 100) / 100));
+  let extraAlpha = 1;
+  if (s.anim && s.anim !== 'none') {
+    const startT = sourceAnimStart.get(s.id) || 0;
+    const prog = Math.min(1, (Date.now() - startT) / 480);
+    if (prog < 1) {
+      const ease = 1 - Math.pow(1 - prog, 3);
+      if (s.anim === 'fade') extraAlpha = ease;
+      else if (s.anim === 'slide_up') { ctx.translate(0, (1 - ease) * 48); extraAlpha = ease; }
+      else if (s.anim === 'pop' || s.anim === 'zoom') {
+        const sc = s.anim === 'pop' ? (0.7 + ease * 0.3) : (0.82 + ease * 0.18);
+        const mx = s.x + s.w / 2, my = s.y + s.h / 2;
+        ctx.translate(mx, my); ctx.scale(sc, sc); ctx.translate(-mx, -my); extraAlpha = ease;
+      }
+    }
+  }
+  ctx.globalAlpha = Math.max(0, Math.min(1, (s.opacity ?? 100) / 100)) * extraAlpha;
+  if (s.blendMode && s.blendMode !== 'source-over') ctx.globalCompositeOperation = s.blendMode;
+  if (s.shadowBlur && Number(s.shadowBlur) > 0) {
+    ctx.shadowBlur = Number(s.shadowBlur);
+    ctx.shadowColor = s.shadowColor || '#000000';
+  }
   const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
   if (s.rotation) {
     ctx.translate(cx, cy);
@@ -2638,6 +2660,14 @@ function renderSource(s, isExportFrame) {
         separator: p.separator || '•',
       });
     }
+  } else if (window.RelayCastExtraSources && window.RelayCastExtraSources.isExtraType(s.type)) {
+    window.RelayCastExtraSources.renderExtraSource(ctx, s, {
+      tickerOffset,
+      sampleSpectrumBins,
+      baseW: BASE_W,
+      baseH: BASE_H,
+      liveDurationSec: live.active && live.startedAt ? Math.floor((Date.now() - live.startedAt) / 1000) : 0,
+    });
   } else if (s.type === 'widget' && !isExportFrame && appState.showWidgetFrames) {
     const accent = p.accent || '#6366f1';
     const shape = p.shape || 'rounded';
@@ -3288,7 +3318,11 @@ $('dupSceneBtn').addEventListener('click', () => {
 // Sources List
 function createSourceByType(type, overrides = {}) {
   const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#6366f1';
-  const base = { id: uid('src'), type, name: overrides.name || type, x: 120, y: 90, w: 420, h: 240, opacity: 100, rotation: 0, visible: true, locked: false, props: {} };
+  const base = { id: uid('src'), type, name: overrides.name || type, x: 120, y: 90, w: 420, h: 240, opacity: 100, rotation: 0, visible: true, locked: false, group: '', blendMode: 'source-over', shadowBlur: 0, shadowColor: '#000000', anim: 'none', props: {} };
+  if (window.RelayCastExtraSources && window.RelayCastExtraSources.isExtraType(type)) {
+    const def = window.RelayCastExtraSources.createDefaults(type) || {};
+    return { ...base, ...def, ...overrides, props: { ...(def.props || {}), ...(overrides.props || {}) } };
+  }
   if (type === 'camera') return { ...base, name: 'Camera', x: 920, y: 40, w: 320, h: 180, props: { borderColor: accent, borderWidth: 2 }, ...overrides };
   if (type === 'screen') return { ...base, name: 'Screen Share', x: 0, y: 0, w: 1280, h: 720, ...overrides };
   if (type === 'video') return { ...base, name: 'Video Clip', x: 0, y: 0, w: 1280, h: 720, props: { videoId: '', loop: true, muted: true, fit: 'cover' }, ...overrides };
@@ -3306,18 +3340,41 @@ function renderSources() {
   const list = $('sourcesList');
   list.innerHTML = '';
   const sc = activeScene();
+  const grpBar = $('sourceGroupsBar');
+  if (grpBar) grpBar.innerHTML = '';
   if (!sc || !sc.sources.length) {
     list.innerHTML = '<div class="muted tiny">No sources yet. Add one above.</div>';
     return;
   }
+  // Group pills bar (1-click hide/show entire folder of sources!)
+  if (grpBar) {
+    const groups = [...new Set(sc.sources.map((x) => (x.group || '').trim()).filter(Boolean))];
+    groups.forEach((gName) => {
+      const members = sc.sources.filter((x) => (x.group || '').trim() === gName);
+      const anyVisible = members.some((x) => x.visible);
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = `group-pill ${anyVisible ? '' : 'hidden-group'}`;
+      pill.textContent = `${gName} (${members.length})`;
+      pill.title = `Click to ${anyVisible ? 'hide' : 'show'} all sources in "${gName}"`;
+      pill.addEventListener('click', () => {
+        members.forEach((m) => { m.visible = !anyVisible; if (m.visible) sourceAnimStart.set(m.id, Date.now()); });
+        saveState(); renderSources();
+      });
+      grpBar.appendChild(pill);
+    });
+  }
+  const query = ($('sourcesSearchInput')?.value || '').trim().toLowerCase();
   for (let i = sc.sources.length - 1; i >= 0; i--) {
     const s = sc.sources[i];
+    if (query && !String(s.name || '').toLowerCase().includes(query) && !String(s.type || '').toLowerCase().includes(query) && !String(s.group || '').toLowerCase().includes(query)) continue;
     const el = document.createElement('div');
     el.className = `dock-item ${s.id === selectedSourceId ? 'active' : ''}`;
+    const grpTag = s.group ? `<span class="tiny muted" style="margin-left:4px;">[${escapeHtml(s.group)}]</span>` : '';
     el.innerHTML = `
       <div class="dock-item-main">
         ${ICONS[s.type] || ICONS.widget}
-        <span class="dock-item-title">${escapeHtml(s.name)}</span>
+        <span class="dock-item-title" data-rename-src="${s.id}" title="Double-click to rename">${escapeHtml(s.name)}${grpTag}</span>
       </div>
       <div class="dock-item-actions">
         <button class="icon-btn" title="Forward" data-up="${s.id}">${ICONS.up}</button>
@@ -3328,10 +3385,27 @@ function renderSources() {
       </div>
     `;
     el.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button') || e.target.closest('input')) return;
       selectedSourceId = s.id;
       renderSources();
       renderInspector();
+    });
+    const titleSpan = el.querySelector('[data-rename-src]');
+    titleSpan?.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.value = s.name;
+      inp.style.cssText = 'width:100%;font-size:0.74rem;padding:1px 4px;';
+      titleSpan.replaceWith(inp);
+      inp.focus(); inp.select();
+      const commit = () => {
+        const val = inp.value.trim();
+        if (val) s.name = val.slice(0, 48);
+        saveState(); renderSources(); renderInspector();
+      };
+      inp.addEventListener('blur', commit);
+      inp.addEventListener('keydown', (ke) => { if (ke.key === 'Enter') commit(); if (ke.key === 'Escape') renderSources(); });
     });
     list.appendChild(el);
   }
@@ -3347,7 +3421,7 @@ function renderSources() {
   list.querySelectorAll('[data-dn]').forEach((b) => b.addEventListener('click', () => move(b.dataset.dn, -1)));
   list.querySelectorAll('[data-vis]').forEach((b) => b.addEventListener('click', () => {
     const s = sc.sources.find((x) => x.id === b.dataset.vis);
-    if (s) { s.visible = !s.visible; saveState(); renderSources(); pushWidgetUpdate(); }
+    if (s) { s.visible = !s.visible; if (s.visible) sourceAnimStart.set(s.id, Date.now()); saveState(); renderSources(); pushWidgetUpdate(); }
   }));
   list.querySelectorAll('[data-lock]').forEach((b) => b.addEventListener('click', () => {
     const s = sc.sources.find((x) => x.id === b.dataset.lock);
@@ -4114,7 +4188,152 @@ function renderInspector() {
     addSlider('Border Width', Number(p.borderWidth) || 2, 1, 16, 1, 'px', (v) => { p.borderWidth = v; });
     addColor('Frame / Accent Color', p.accent || '#6366f1', (v) => { p.accent = v; });
     addField('Custom CSS', `<input type="text" value="${escapeHtml(p.css || '')}" />`).addEventListener('input', (e) => { p.css = e.target.value; saveState(); });
+  } else if (s.type === 'clock') {
+    addSection('Live Clock / Date');
+    addCheck('24-Hour Format', !!p.format24, (v) => { p.format24 = v; });
+    addCheck('Show Seconds', p.showSeconds !== false, (v) => { p.showSeconds = v; });
+    addCheck('Show Date', p.showDate !== false, (v) => { p.showDate = v; });
+    addSelect('Style', p.style || 'neon', [['neon', 'Neon Box'], ['pill', 'Pill'], ['minimal', 'Minimal Text']], (v) => { p.style = v; });
+    addColor('Text Color', p.color || '#f8fafc', (v) => { p.color = v; });
+    addColor('Accent Color', p.accent || '#38bdf8', (v) => { p.accent = v; });
+  } else if (s.type === 'slideshow') {
+    addSection('Image Slideshow');
+    const up = document.createElement('label');
+    up.className = 'btn btn-xs btn-primary file-btn full';
+    up.innerHTML = 'Add Photos / GIFs<input type="file" accept="image/*" multiple hidden />';
+    up.querySelector('input').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (!Array.isArray(p.slides)) p.slides = [];
+      for (const f of files) {
+        try {
+          const entry = await saveVideoBlob(f, f.name);
+          p.slides.push(URL.createObjectURL(f));
+          if (!Array.isArray(p.slideIds)) p.slideIds = [];
+          p.slideIds.push(entry.id);
+        } catch (_) {}
+      }
+      saveState(); renderInspector(); showToast(`Added ${files.length} slide(s)!`, 'ok');
+    });
+    dyn.appendChild(up);
+    const clr = document.createElement('button');
+    clr.type = 'button'; clr.className = 'btn btn-xs btn-ghost full'; clr.style.marginTop = '4px';
+    clr.textContent = `Clear Slides (${(p.slides || []).length})`;
+    clr.addEventListener('click', () => { p.slides = []; p.slideIds = []; saveState(); renderInspector(); });
+    dyn.appendChild(clr);
+    addSlider('Slide Interval', Number(p.intervalSec) || 4, 2, 30, 1, 's', (v) => { p.intervalSec = v; });
+    addSelect('Scale Mode', p.fit || 'cover', [['cover', 'Cover'], ['contain', 'Contain']], (v) => { p.fit = v; });
+    addSlider('Corner Radius', Number(p.borderRadius) || 12, 0, 48, 2, 'px', (v) => { p.borderRadius = v; });
+  } else if (s.type === 'visualizer') {
+    addSection('Audio Visualizer');
+    addSelect('Style', p.style || 'mirror_eq', [['mirror_eq', 'Mirror EQ'], ['bars', 'Bottom Bars'], ['circle', 'Radial Circle'], ['wave', 'Waveform Line']], (v) => { p.style = v; });
+    addSlider('Bar Count', Number(p.barCount) || 28, 8, 32, 1, '', (v) => { p.barCount = v; });
+    addSlider('Sensitivity', Number(p.sensitivity) || 2.0, 0.5, 4.5, 0.1, 'x', (v) => { p.sensitivity = v; });
+    addColor('Color 1', p.color || '#38bdf8', (v) => { p.color = v; });
+    addColor('Color 2', p.color2 || '#a855f7', (v) => { p.color2 = v; });
+  } else if (s.type === 'blurbox') {
+    addSection('Privacy Blur Shield');
+    addSelect('Shield Mode', p.mode || 'pixel', [['pixel', 'Pixelate (Real-time)'], ['frosted', 'Frosted Dark Cover']], (v) => { p.mode = v; });
+    addSlider('Strength', Number(p.strength) || 14, 4, 36, 1, '', (v) => { p.strength = v; });
+    addCheck('Show Label', !!p.showLabel, (v) => { p.showLabel = v; });
+    addField('Label Text', `<input type="text" value="${escapeHtml(p.label || 'HIDDEN')}" />`).addEventListener('input', (e) => { p.label = e.target.value; saveState(); });
+  } else if (s.type === 'badge') {
+    addSection('Social Follow Badge');
+    addSelect('Platform', p.platform || 'youtube', [['youtube', 'YouTube'], ['tiktok', 'TikTok'], ['instagram', 'Instagram'], ['twitch', 'Twitch'], ['discord', 'Discord'], ['facebook', 'Facebook'], ['x', 'X / Twitter']], (v) => { p.platform = v; });
+    addField('Handle / Text', `<input type="text" value="${escapeHtml(p.handle || '@yourchannel')}" />`).addEventListener('input', (e) => { p.handle = e.target.value; saveState(); });
+    addColor('Accent Color', p.accent || '#ef4444', (v) => { p.accent = v; });
+    addCheck('Subtle Pulse', p.pulse !== false, (v) => { p.pulse = v; });
+  } else if (s.type === 'livepill') {
+    addSection('LIVE Indicator Pill');
+    addField('Label', `<input type="text" value="${escapeHtml(p.label || 'LIVE')}" />`).addEventListener('input', (e) => { p.label = e.target.value; saveState(); });
+    addCheck('Show Live Timer', p.showTimer !== false, (v) => { p.showTimer = v; });
+    addColor('Dot / Border Color', p.color || '#ef4444', (v) => { p.color = v; });
+  } else if (s.type === 'progress') {
+    addSection('Progress / Loading Bar');
+    addField('Label', `<input type="text" value="${escapeHtml(p.label || 'Starting Soon...')}" />`).addEventListener('input', (e) => { p.label = e.target.value; saveState(); });
+    addCheck('Infinite Loop Animation', p.looping !== false, (v) => { p.looping = v; });
+    addSlider('Percent', Number(p.percent) || 65, 0, 100, 1, '%', (v) => { p.percent = v; });
+    addColor('Color 1', p.color || '#6366f1', (v) => { p.color = v; });
+    addColor('Color 2', p.color2 || '#38bdf8', (v) => { p.color2 = v; });
+  } else if (s.type === 'codebox') {
+    addSection('Code / Terminal Card');
+    addField('Window Title', `<input type="text" value="${escapeHtml(p.title || 'terminal.sh')}" />`).addEventListener('input', (e) => { p.title = e.target.value; saveState(); });
+    const ta = document.createElement('textarea');
+    ta.rows = 4; ta.value = p.code || '';
+    ta.style.cssText = 'width:100%;font-family:monospace;font-size:0.72rem;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px;margin-bottom:6px;';
+    ta.addEventListener('input', (e) => { p.code = e.target.value; saveState(); });
+    dyn.appendChild(ta);
+    addSlider('Font Size', Number(p.fontSize) || 18, 12, 34, 1, 'px', (v) => { p.fontSize = v; });
+    addColor('Command Color', p.accent || '#22c55e', (v) => { p.accent = v; });
+  } else if (s.type === 'stopwatch') {
+    addSection('Stopwatch (Count-Up)');
+    const row = document.createElement('div');
+    row.className = 'row-gap'; row.style.marginBottom = '8px';
+    row.innerHTML = `<button type="button" class="btn btn-xs btn-primary" id="swTogBtn" style="flex:1;">Start / Pause</button><button type="button" class="btn btn-xs btn-ghost" id="swRstBtn" style="flex:1;">Reset</button>`;
+    row.querySelector('#swTogBtn').addEventListener('click', () => { const r = window.RelayCastExtraSources?.toggleSw(s.id); showToast(r ? 'Stopwatch running!' : 'Stopwatch paused.', 'info'); });
+    row.querySelector('#swRstBtn').addEventListener('click', () => { window.RelayCastExtraSources?.resetSw(s.id); showToast('Stopwatch reset.', 'info'); });
+    dyn.appendChild(row);
+    addField('Label', `<input type="text" value="${escapeHtml(p.label || 'ELAPSED')}" />`).addEventListener('input', (e) => { p.label = e.target.value; saveState(); });
+    addColor('Accent Color', p.accent || '#a855f7', (v) => { p.accent = v; });
+  } else if (s.type === 'shape') {
+    addSection('Shape / Arrow / Ring');
+    addSelect('Shape', p.shapeType || 'arrow', [['arrow', 'Callout Arrow'], ['rect', 'Rounded Box'], ['circle', 'Circle / Oval'], ['ring', 'Highlight Ring'], ['pill', 'Pill']], (v) => { p.shapeType = v; });
+    addColor('Fill Color', p.fillColor || '#6366f1', (v) => { p.fillColor = v; });
+    addColor('Stroke Color', p.strokeColor || '#38bdf8', (v) => { p.strokeColor = v; });
+    addSlider('Stroke Width', Number(p.strokeWidth) || 5, 1, 20, 1, 'px', (v) => { p.strokeWidth = v; });
+  } else if (s.type === 'qr') {
+    addSection('Draggable QR Code');
+    addField('URL / Text', `<input type="url" value="${escapeHtml(p.url || 'https://youtube.com')}" />`).addEventListener('input', (e) => { p.url = e.target.value.trim(); saveState(); });
+    addField('Label', `<input type="text" value="${escapeHtml(p.label || 'Scan to Follow')}" />`).addEventListener('input', (e) => { p.label = e.target.value; saveState(); });
+  } else if (s.type === 'guest') {
+    addSection('Guest Camera (WebRTC)');
+    addField('Label', `<input type="text" value="${escapeHtml(p.label || 'GUEST')}" />`).addEventListener('input', (e) => { p.label = e.target.value; saveState(); });
+    addSelect('Frame Shape', p.shape || 'rounded', shapeOptions, (v) => { p.shape = v; });
+    addColor('Border Color', p.borderColor || '#22c55e', (v) => { p.borderColor = v; });
+    addSlider('Border Width', Number(p.borderWidth) || 3, 0, 16, 1, 'px', (v) => { p.borderWidth = v; });
   }
+
+  // UNIVERSAL SOURCE TOOLS (Align, Copy/Paste Style, Group, Blend Mode, Shadow/Glow, Entrance Anim)
+  addSection('Align & Layer Effects');
+  const alignRow = document.createElement('div');
+  alignRow.className = 'align-bar';
+  [['L','left'],['C','ch'],['R','right'],['T','top'],['M','cv'],['B','bottom'],['Fit','fit']].forEach(([lbl, cmd]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn btn-xs btn-ghost'; b.textContent = lbl;
+    b.addEventListener('click', () => {
+      if (cmd === 'left') s.x = 0;
+      else if (cmd === 'ch') s.x = Math.round((BASE_W - s.w) / 2);
+      else if (cmd === 'right') s.x = BASE_W - s.w;
+      else if (cmd === 'top') s.y = 0;
+      else if (cmd === 'cv') s.y = Math.round((BASE_H - s.h) / 2);
+      else if (cmd === 'bottom') s.y = BASE_H - s.h;
+      else if (cmd === 'fit') { s.x = 0; s.y = 0; s.w = BASE_W; s.h = BASE_H; }
+      syncInspectorCoords(s); saveState();
+    });
+    alignRow.appendChild(b);
+  });
+  dyn.appendChild(alignRow);
+  const cpRow = document.createElement('div');
+  cpRow.className = 'row-gap'; cpRow.style.marginBottom = '6px';
+  cpRow.innerHTML = `<button type="button" class="btn btn-xs btn-ghost" id="cpStyleBtn" style="flex:1;">Copy Style</button><button type="button" class="btn btn-xs btn-ghost" id="psStyleBtn" style="flex:1;">Paste Style</button>`;
+  cpRow.querySelector('#cpStyleBtn').addEventListener('click', () => {
+    copiedSourceStyle = { opacity: s.opacity, rotation: s.rotation, blendMode: s.blendMode, shadowBlur: s.shadowBlur, shadowColor: s.shadowColor, anim: s.anim, borderWidth: p.borderWidth, borderColor: p.borderColor, shape: p.shape };
+    showToast('Style copied!', 'ok');
+  });
+  cpRow.querySelector('#psStyleBtn').addEventListener('click', () => {
+    if (!copiedSourceStyle) return showToast('Copy a style first.', 'warn');
+    Object.assign(s, { opacity: copiedSourceStyle.opacity ?? 100, rotation: copiedSourceStyle.rotation ?? 0, blendMode: copiedSourceStyle.blendMode || 'source-over', shadowBlur: copiedSourceStyle.shadowBlur ?? 0, shadowColor: copiedSourceStyle.shadowColor || '#000000', anim: copiedSourceStyle.anim || 'none' });
+    if (copiedSourceStyle.borderWidth != null) p.borderWidth = copiedSourceStyle.borderWidth;
+    if (copiedSourceStyle.borderColor) p.borderColor = copiedSourceStyle.borderColor;
+    if (copiedSourceStyle.shape) p.shape = copiedSourceStyle.shape;
+    saveState(); renderInspector(); showToast('Style pasted!', 'ok');
+  });
+  dyn.appendChild(cpRow);
+  addField('Group / Folder Tag', `<input type="text" maxlength="20" value="${escapeHtml(s.group || '')}" placeholder="e.g. Overlays" />`).addEventListener('input', (e) => { s.group = e.target.value.trim(); saveState(); renderSources(); });
+  addSelect('Blend Mode', s.blendMode || 'source-over', [['source-over', 'Normal'], ['screen', 'Screen (Black BG)'], ['multiply', 'Multiply'], ['overlay', 'Overlay'], ['lighten', 'Lighten']], (v) => { s.blendMode = v; });
+  addSlider('Shadow / Glow Blur', Number(s.shadowBlur) || 0, 0, 48, 2, 'px', (v) => { s.shadowBlur = v; });
+  addColor('Shadow / Glow Color', s.shadowColor || '#000000', (v) => { s.shadowColor = v; });
+  addSelect('Entrance Animation', s.anim || 'none', [['none', 'None'], ['fade', 'Fade In'], ['pop', 'Pop / Bounce'], ['slide_up', 'Slide Up'], ['zoom', 'Zoom In']], (v) => { s.anim = v; sourceAnimStart.set(s.id, Date.now()); });
 
   if (['camera', 'screen', 'video', 'image'].includes(s.type)) {
     addSection('Color Filters & Mirror');
@@ -5971,4 +6190,5 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
       }
     }, true);
   }
+  $('sourcesSearchInput')?.addEventListener('input', () => renderSources());
 })();
