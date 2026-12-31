@@ -363,7 +363,7 @@ function createDefaultState() {
     scenes: createDefaultScenes(),
     activeSceneId: 'scene_main',
     themeId: 'indigo',
-    audio: { micMuted: false, micVol: 100, screenMuted: false, screenVol: 100, bgmVol: 45, bgmLoop: true, ducking: true, micWanted: false, micDeviceId: '', noiseClean: true, voicePreset: 'podcast', noiseGate: 8 },
+    audio: { micMuted: false, micVol: 100, screenMuted: false, screenVol: 100, bgmVol: 45, bgmMonitor: false, bgmMonitorVol: 35, bgmAutoStart: false, bgmLastTrackId: '', bgmLoop: true, ducking: true, micWanted: false, micDeviceId: '', noiseClean: true, voicePreset: 'podcast', noiseGate: 8 },
     qualityMode: 'auto',
     streamMode: 'browser',
     streamDelaySec: 0,
@@ -5642,7 +5642,9 @@ $('micDeviceSelect').addEventListener('change', async () => {
 // Background Music (BGM) Player with IndexedDB storage + Auto-Ducking + Web Audio SFX Soundboard
 let bgmAudioEl = null;
 let bgmGainNode = null;
+let bgmMonitorGainNode = null;
 let bgmPlayingId = null;
+let bgmAutoStartTried = false;
 
 function ensureBgmAudioNode() {
   ensureAudioGraph();
@@ -5651,21 +5653,84 @@ function ensureBgmAudioNode() {
     bgmAudioEl.crossOrigin = 'anonymous';
     bgmAudioEl.loop = appState.audio.bgmLoop !== false;
     const src = media.audioCtx.createMediaElementSource(bgmAudioEl);
+    // Stream output gain -> live stream & local recording ONLY
     bgmGainNode = media.audioCtx.createGain();
     bgmGainNode.gain.value = (appState.audio.bgmVol ?? 45) / 100;
     src.connect(bgmGainNode);
-    bgmGainNode.connect(media.audioCtx.destination); // local monitor
-    bgmGainNode.connect(media.audioDest);            // live stream + local recording!
+    bgmGainNode.connect(media.audioDest);
+    // Separate local monitor gain -> user speakers/headphones ONLY (default OFF!)
+    bgmMonitorGainNode = media.audioCtx.createGain();
+    bgmMonitorGainNode.gain.value = appState.audio.bgmMonitor ? (appState.audio.bgmMonitorVol ?? 35) / 100 : 0;
+    src.connect(bgmMonitorGainNode);
+    bgmMonitorGainNode.connect(media.audioCtx.destination);
   }
 }
 
-// Smoothly duck background music when speaking above gate
+function syncBgmMonitorUi() {
+  const on = !!appState.audio.bgmMonitor;
+  const vol = appState.audio.bgmMonitorVol ?? 35;
+  if ($('bgmMonitorCheck')) $('bgmMonitorCheck').checked = on;
+  if ($('bgmMonitorSlider')) {
+    $('bgmMonitorSlider').value = vol;
+    $('bgmMonitorSlider').disabled = !on;
+    $('bgmMonitorSlider').style.opacity = on ? '1' : '0.45';
+  }
+  if ($('bgmMonitorVal')) $('bgmMonitorVal').textContent = on ? `${vol}%` : 'OFF';
+  if ($('bgmAutoStartCheck')) $('bgmAutoStartCheck').checked = !!appState.audio.bgmAutoStart;
+}
+
+async function startBgmTrackById(id, silent = false) {
+  if (!id) return false;
+  ensureBgmAudioNode();
+  if (media.audioCtx.state === 'suspended') await media.audioCtx.resume().catch(() => {});
+  if (bgmPlayingId !== id) {
+    const blob = await getVideoBlob(id);
+    if (!blob) {
+      if (!silent) showToast('Audio file not found.', 'err');
+      return false;
+    }
+    if (bgmAudioEl.dataset.objUrl) URL.revokeObjectURL(bgmAudioEl.dataset.objUrl);
+    const url = URL.createObjectURL(blob);
+    bgmAudioEl.src = url;
+    bgmAudioEl.dataset.objUrl = url;
+    bgmPlayingId = id;
+  }
+  appState.audio.bgmLastTrackId = id;
+  saveState();
+  bgmAudioEl.loop = appState.audio.bgmLoop !== false;
+  try {
+    await bgmAudioEl.play();
+    renderBgmLibrary();
+    if (!silent) showToast('Background music playing (stream output only unless Monitor is ON).', 'ok');
+    return true;
+  } catch (err) {
+    if (!silent) showToast(`Play failed: ${err.message}`, 'err');
+    return false;
+  }
+}
+
+async function maybeAutoStartBgm() {
+  if (!appState.audio.bgmAutoStart) return;
+  if (bgmAudioEl && !bgmAudioEl.paused) return;
+  try {
+    const all = await listVideoEntries();
+    const tracks = all.filter((x) => x.kind === 'audio' || ((x.type || '').startsWith('audio/') && x.kind !== 'sfx'));
+    if (!tracks.length) return;
+    const targetId = tracks.some((t) => t.id === appState.audio.bgmLastTrackId) ? appState.audio.bgmLastTrackId : tracks[0].id;
+    await startBgmTrackById(targetId, true);
+  } catch (_) {}
+}
+
+// Smoothly duck background music when speaking above gate (independent stream vs monitor gain)
 setInterval(() => {
   if (!bgmGainNode || !media.audioCtx) return;
-  const baseVol = (appState.audio.bgmVol ?? 45) / 100;
   const duck = appState.audio.ducking !== false && hasActiveMic() && smoothMicLevel > 0.08;
-  const target = duck ? baseVol * 0.25 : baseVol;
-  bgmGainNode.gain.setTargetAtTime(target, media.audioCtx.currentTime, 0.12);
+  const streamBase = (appState.audio.bgmVol ?? 45) / 100;
+  bgmGainNode.gain.setTargetAtTime(duck ? streamBase * 0.25 : streamBase, media.audioCtx.currentTime, 0.12);
+  if (bgmMonitorGainNode) {
+    const monBase = appState.audio.bgmMonitor ? (appState.audio.bgmMonitorVol ?? 35) / 100 : 0;
+    bgmMonitorGainNode.gain.setTargetAtTime(duck ? monBase * 0.25 : monBase, media.audioCtx.currentTime, 0.12);
+  }
 }, 120);
 
 async function renderBgmLibrary() {
@@ -5695,27 +5760,13 @@ async function renderBgmLibrary() {
       box.appendChild(el);
     }
     box.querySelectorAll('[data-play-bgm]').forEach((b) => b.addEventListener('click', async () => {
-      ensureBgmAudioNode();
-      if (media.audioCtx.state === 'suspended') await media.audioCtx.resume().catch(() => {});
       const id = b.dataset.playBgm;
       if (bgmPlayingId === id && bgmAudioEl && !bgmAudioEl.paused) {
         bgmAudioEl.pause();
         renderBgmLibrary();
         return;
       }
-      if (bgmPlayingId !== id) {
-        const blob = await getVideoBlob(id);
-        if (!blob) return showToast('Audio file not found.', 'err');
-        if (bgmAudioEl.dataset.objUrl) URL.revokeObjectURL(bgmAudioEl.dataset.objUrl);
-        const url = URL.createObjectURL(blob);
-        bgmAudioEl.src = url;
-        bgmAudioEl.dataset.objUrl = url;
-        bgmPlayingId = id;
-      }
-      bgmAudioEl.loop = appState.audio.bgmLoop !== false;
-      bgmAudioEl.play().catch((err) => showToast(`Play failed: ${err.message}`, 'err'));
-      renderBgmLibrary();
-      showToast('Background music playing!', 'ok');
+      await startBgmTrackById(id, false);
     }));
     box.querySelectorAll('[data-del-bgm]').forEach((b) => b.addEventListener('click', async () => {
       if (bgmPlayingId === b.dataset.delBgm && bgmAudioEl) { bgmAudioEl.pause(); bgmPlayingId = null; }
@@ -5745,6 +5796,29 @@ $('bgmVolSlider').addEventListener('input', (e) => {
   $('bgmVolVal').textContent = `${appState.audio.bgmVol}%`;
   saveState();
 });
+$('bgmMonitorCheck')?.addEventListener('change', (e) => {
+  appState.audio.bgmMonitor = e.target.checked;
+  syncBgmMonitorUi();
+  saveState();
+});
+$('bgmMonitorSlider')?.addEventListener('input', (e) => {
+  appState.audio.bgmMonitorVol = Number(e.target.value);
+  syncBgmMonitorUi();
+  saveState();
+});
+$('bgmAutoStartCheck')?.addEventListener('change', (e) => {
+  appState.audio.bgmAutoStart = e.target.checked;
+  saveState();
+  if (e.target.checked) maybeAutoStartBgm();
+});
+// Auto-start BGM on first user gesture (satisfies browser autoplay policy) when enabled
+const _bgmUnlockOnce = () => {
+  if (bgmAutoStartTried) return;
+  bgmAutoStartTried = true;
+  if (appState.audio.bgmAutoStart) maybeAutoStartBgm();
+};
+document.addEventListener('pointerdown', _bgmUnlockOnce, { once: true });
+document.addEventListener('keydown', _bgmUnlockOnce, { once: true });
 $('bgmLoopCheck').addEventListener('change', (e) => {
   appState.audio.bgmLoop = e.target.checked;
   if (bgmAudioEl) bgmAudioEl.loop = appState.audio.bgmLoop;
@@ -6625,6 +6699,7 @@ async function goLive() {
     if (appState.autoRecordOnLive && !localRec) {
       try { $('localRecBtn').click(); } catch (_) {}
     }
+    if (appState.audio.bgmAutoStart) maybeAutoStartBgm();
     bitrateHistory = [];
     live.active = true; live.startedAt = Date.now(); live.bytesSentWindow = 0; live.lastSendSample = Date.now();
     $('goLiveBtn').classList.add('hidden'); $('stopLiveBtn').classList.remove('hidden'); $('liveTimerPill').classList.remove('hidden');
@@ -6900,6 +6975,7 @@ function refreshAllUi() {
     $('bgmVolVal').textContent = `${appState.audio.bgmVol ?? 45}%`;
   }
   if ($('bgmLoopCheck')) $('bgmLoopCheck').checked = appState.audio.bgmLoop !== false;
+  syncBgmMonitorUi();
   if ($('audioDuckToggle')) $('audioDuckToggle').checked = appState.audio.ducking !== false;
   if ($('noiseCleanToggle')) $('noiseCleanToggle').checked = appState.audio.noiseClean !== false;
   if ($('voicePresetSelect')) $('voicePresetSelect').value = appState.audio.voicePreset || 'podcast';
