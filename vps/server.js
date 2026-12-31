@@ -153,19 +153,46 @@ const state = {
   lastByteSample: { time: Date.now(), bytes: 0 },
   videoCodecHint: 'h264',
   failover: {
-    mode: 'animated', // 'animated' | 'black' | 'bars' | 'slate'
+    mode: 'animated', // 'animated' | 'pulse_radar' | 'cyber_grid' | 'wave_eq' | 'glitch_tv' | 'countdown_dot' | 'slate' | 'bars' | 'black' | 'video'
     text: 'Reconnecting... Please wait',
     timeoutSec: 6,
+    useAudio: true,
+    manual: false,
     active: false,
     count: 0,
   },
-  relayFfmpeg: null,   // Long-lived output process reading MPEG-TS on stdin -> RTMP targets
+  relayFfmpeg: null,   // Legacy handle (kept null when using per-target pipe fanout)
   ingestFfmpeg: null,  // Browser WebM -> MPEG-TS feeder
-  failoverFfmpeg: null,// Failover lavfi -> MPEG-TS feeder
+  failoverFfmpeg: null,// Failover lavfi/video -> MPEG-TS feeder
   monitorTimer: null,
   targets: new Map(),
   activeWs: null,
 };
+
+// In-memory ring buffer of sanitized server/FFmpeg events (max 80 — stream keys NEVER logged)
+const VPS_LOGS = [];
+function logVps(level, source, msg) {
+  const safeMsg = redactError(String(msg || '')).slice(0, 220);
+  VPS_LOGS.unshift({
+    ts: new Date().toISOString(),
+    level: ['info', 'warn', 'error'].includes(level) ? level : 'info',
+    source: String(source || 'vps').slice(0, 24),
+    msg: safeMsg,
+  });
+  if (VPS_LOGS.length > 80) VPS_LOGS.length = 80;
+}
+
+function detectVideoHasAudio(filePath) {
+  try {
+    const out = execSync(
+      `ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of csv=p=0 ${JSON.stringify(filePath)}`,
+      { timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }
+    ).toString().trim();
+    return out.includes('audio');
+  } catch (_) {
+    return false;
+  }
+}
 
 function sanitizeFailoverText(raw) {
   return String(raw || 'Reconnecting... Please wait')
@@ -207,7 +234,8 @@ function findFailoverMediaFile() {
 function getFailoverMediaInfo() {
   const found = findFailoverMediaFile();
   if (!found) return null;
-  return { exists: true, ext: found.ext, kind: found.kind, sizeBytes: found.sizeBytes, updatedAt: found.updatedAt };
+  const hasAudio = found.kind === 'video' ? detectVideoHasAudio(found.filePath) : false;
+  return { exists: true, ext: found.ext, kind: found.kind, hasAudio, sizeBytes: found.sizeBytes, updatedAt: found.updatedAt };
 }
 
 function clearFailoverMediaFiles() {
@@ -347,6 +375,7 @@ function getPublicStatus() {
       id: t.id,
       name: t.name,
       endpoint: maskUrl(t.url),
+      enabled: t.enabled !== false,
       status: t.status,
       startedAt: t.startedAt,
       lastError: t.lastError,
@@ -365,6 +394,8 @@ function getPublicStatus() {
       mode: state.failover.mode,
       text: state.failover.text,
       timeoutSec: state.failover.timeoutSec,
+      useAudio: state.failover.useAudio !== false,
+      manual: !!state.failover.manual,
       active: state.failover.active,
       count: state.failover.count,
     },
@@ -584,6 +615,8 @@ function stopAllStreams() {
   state.streamStartedAt = null;
   state.bitrateKbpsIn = 0;
   state.failover.active = false;
+  state.failover.manual = false;
+  logVps('info', 'stream', 'All streams stopped.');
 
   if (state.monitorTimer) {
     clearInterval(state.monitorTimer);
@@ -604,7 +637,14 @@ function stopAllStreams() {
   state.targets.clear();
 }
 
-function startRelayOutput(targets) {
+function startTargetPipeRelay(t) {
+  if (!state.active || t.enabled === false) {
+    t.status = 'paused';
+    return;
+  }
+  t.stopping = false;
+  t.status = 'connecting';
+  t.startedAt = Date.now();
   const args = [
     '-loglevel', 'warning',
     '-fflags', '+genpts+discardcorrupt',
@@ -612,51 +652,65 @@ function startRelayOutput(targets) {
     '-i', 'pipe:0',
     '-c:v', 'copy',
     '-c:a', 'copy',
+    '-f', 'flv',
+    '-flvflags', 'no_duration_filesize',
+    '--',
+    t.url,
   ];
-
-  if (targets.length === 1) {
-    args.push('-f', 'flv', '-flvflags', 'no_duration_filesize', '--', targets[0].url);
-  } else {
-    const teeList = targets.map((t) => `[f=flv:onfail=ignore]${t.url}`).join('|');
-    args.push('-f', 'tee', '-map', '0:v?', '-map', '0:a?', '--', teeList);
-  }
-
   const proc = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'pipe'] });
-  state.relayFfmpeg = proc;
-  for (const t of targets) {
-    t.status = 'connecting';
-    t.startedAt = Date.now();
-  }
+  t.proc = proc;
   proc.stderr.on('data', (buf) => {
     const line = buf.toString().trim().split('\n').pop();
     if (!line) return;
-    const safe = redactError(line);
-    for (const t of targets) t.lastError = safe;
+    t.lastError = redactError(line);
+    logVps('warn', t.name, line);
   });
   const liveTimer = setTimeout(() => {
-    if (state.relayFfmpeg === proc && state.active) {
-      for (const t of targets) t.status = 'live';
-    }
+    if (t.proc === proc && !t.stopping && state.active) t.status = 'live';
   }, 2500);
   liveTimer.unref();
   proc.on('exit', (code) => {
     clearTimeout(liveTimer);
-    if (state.relayFfmpeg === proc) state.relayFfmpeg = null;
-    for (const t of targets) {
-      if (state.active) {
-        t.status = 'error';
-        t.lastError = t.lastError || `Relay exited (${code})`;
-      } else {
-        t.status = 'stopped';
-      }
+    if (t.proc === proc) t.proc = null;
+    if (t.stopping || !state.active || t.enabled === false) {
+      t.status = t.enabled === false ? 'paused' : 'stopped';
+      return;
+    }
+    t.status = 'reconnecting';
+    t.restarts = (t.restarts || 0) + 1;
+    t.lastError = t.lastError || `Relay exited (${code})`;
+    logVps('warn', t.name, `Exited (${code}), restart #${t.restarts}`);
+    if (t.restarts <= 5) {
+      t.restartTimer = setTimeout(() => {
+        if (state.active && !t.stopping && t.enabled !== false) startTargetPipeRelay(t);
+      }, Math.min(5000, 1000 * t.restarts));
+    } else {
+      t.status = 'error';
+      logVps('error', t.name, 'Stopped after 5 failed retries.');
     }
   });
+}
+
+function broadcastMpegTs(chunk) {
+  for (const t of state.targets.values()) {
+    if (t.enabled === false || t.stopping) continue;
+    if (t.proc && t.proc.stdin && t.proc.stdin.writable) {
+      try { t.proc.stdin.write(chunk); } catch (_) {}
+    }
+  }
+}
+
+function startRelayOutput(targets) {
+  for (const t of targets) {
+    t.enabled = t.enabled !== false;
+    startTargetPipeRelay(t);
+  }
 }
 
 function spawnBrowserFeeder() {
   stopFailoverFeeder();
   stopBrowserFeeder();
-  if (!state.active || !state.relayFfmpeg) return;
+  if (!state.active || state.failover.manual) return;
 
   const args = [
     '-loglevel', 'warning',
@@ -680,26 +734,31 @@ function spawnBrowserFeeder() {
   const proc = spawn('ffmpeg', args, { stdio: ['pipe', 'pipe', 'pipe'] });
   state.ingestFfmpeg = proc;
   proc.stdout.on('data', (chunk) => {
-    if (state.ingestFfmpeg === proc && state.relayFfmpeg?.stdin?.writable) {
-      state.relayFfmpeg.stdin.write(chunk);
-    }
+    if (state.ingestFfmpeg === proc) broadcastMpegTs(chunk);
+  });
+  proc.stderr.on('data', (buf) => {
+    const line = buf.toString().trim().split('\n').pop();
+    if (line) logVps('warn', 'ingest', line);
   });
   proc.on('exit', () => {
     if (state.ingestFfmpeg === proc) state.ingestFfmpeg = null;
   });
 }
 
-function spawnFailoverFeeder() {
-  if (!state.active || !state.relayFfmpeg || state.failoverFfmpeg) return;
+function spawnFailoverFeeder(isManual = false) {
+  if (!state.active || state.failoverFfmpeg) return;
   stopBrowserFeeder();
   state.failover.active = true;
+  state.failover.manual = !!isManual;
   state.failover.count += 1;
+  logVps(isManual ? 'info' : 'warn', 'failover', isManual ? `Manual BRB enabled (${state.failover.mode})` : `Signal loss failover active (${state.failover.mode})`);
 
   const safeText = sanitizeFailoverText(state.failover.text);
   const customMedia = state.failover.mode === 'video' ? findFailoverMediaFile() : null;
   let args;
 
   if (customMedia) {
+    const keepAudio = customMedia.kind === 'video' && state.failover.useAudio !== false && detectVideoHasAudio(customMedia.filePath);
     // Stream uploaded failover video or image on endless loop from VPS disk (DATA_DIR/failover_media.<ext>)
     const loopArgs = customMedia.kind === 'video'
       ? ['-stream_loop', '-1', '-re', '-i', customMedia.filePath]
@@ -707,8 +766,9 @@ function spawnFailoverFeeder() {
     args = [
       '-loglevel', 'warning',
       ...loopArgs,
-      '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
-      '-map', '0:v:0', '-map', '1:a:0',
+      ...(keepAudio ? [] : ['-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo']),
+      '-map', '0:v:0',
+      '-map', keepAudio ? '0:a:0' : '1:a:0',
       '-vf', 'scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p',
       '-c:v', 'libx264',
       '-preset', 'ultrafast',
@@ -752,7 +812,6 @@ function spawnFailoverFeeder() {
       }
       videoFilterInput = `color=c=0x0a0f1f:s=1280x720:r=30,${dots.join(',')},drawtext=text='${safeText}':fontcolor=white:fontsize=46:x=(w-text_w)/2:y=260`;
     } else {
-      // 'animated' — glowing progress bar + clean message
       videoFilterInput = `color=c=0x0b1020:s=1280x720:r=30,drawbox=x=0:y=h-12:w='mod(t*420,w)':h=12:color=0x6366f1@0.9:t=fill,drawtext=text='${safeText}':fontcolor=white:fontsize=46:x=(w-text_w)/2:y=(h-text_h)/2`;
     }
 
@@ -779,9 +838,7 @@ function spawnFailoverFeeder() {
   const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
   state.failoverFfmpeg = proc;
   proc.stdout.on('data', (chunk) => {
-    if (state.failoverFfmpeg === proc && state.relayFfmpeg?.stdin?.writable) {
-      state.relayFfmpeg.stdin.write(chunk);
-    }
+    if (state.failoverFfmpeg === proc) broadcastMpegTs(chunk);
   });
   proc.stderr.on('data', (buf) => {
     const line = buf.toString().trim().split('\n').pop();
@@ -935,7 +992,88 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === '/api/failover-media' && req.method === 'DELETE') {
     clearFailoverMediaFiles();
+    logVps('info', 'failover', 'Removed custom failover media from VPS.');
     return sendJson(req, res, 200, { ok: true, failoverMedia: null });
+  }
+
+  if (pathname === '/api/logs' && req.method === 'GET') {
+    return sendJson(req, res, 200, { ok: true, logs: VPS_LOGS });
+  }
+
+  if (pathname === '/api/failover/manual' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const wantActive = !!body.active;
+      if (body.mode && FAILOVER_MODES.includes(body.mode)) state.failover.mode = body.mode;
+      if (typeof body.text === 'string') state.failover.text = sanitizeFailoverText(body.text);
+      if (typeof body.useAudio === 'boolean') state.failover.useAudio = body.useAudio;
+      if (!state.active || state.mode !== 'browser') {
+        return sendJson(req, res, 400, { ok: false, error: 'Manual BRB failover requires an active Browser live stream.' });
+      }
+      if (wantActive) {
+        stopFailoverFeeder();
+        spawnFailoverFeeder(true);
+      } else {
+        state.failover.manual = false;
+        stopFailoverFeeder();
+        state.lastDataAt = Date.now();
+        spawnBrowserFeeder();
+        logVps('info', 'failover', 'Manual BRB disabled — returning to live feed.');
+      }
+      return sendJson(req, res, 200, { ok: true, ...getPublicStatus() });
+    } catch (err) {
+      return sendJson(req, res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (pathname === '/api/target/restart' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const id = String(body.id || '');
+      const t = state.targets.get(id);
+      if (!state.active || !t) return sendJson(req, res, 404, { ok: false, error: 'Active target not found.' });
+      stopTarget(t);
+      t.enabled = true;
+      t.restarts = 0;
+      t.lastError = null;
+      if (state.mode === 'obs') {
+        startTargetRelay(t, `${MEDIAMTX_RTMP}/${PAIRING.obsKey}`);
+      } else {
+        startTargetPipeRelay(t);
+      }
+      logVps('info', t.name, 'Target restarted individually (zero downtime for others).');
+      return sendJson(req, res, 200, { ok: true, ...getPublicStatus() });
+    } catch (err) {
+      return sendJson(req, res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (pathname === '/api/target/toggle' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const id = String(body.id || '');
+      const t = state.targets.get(id);
+      if (!state.active || !t) return sendJson(req, res, 404, { ok: false, error: 'Active target not found.' });
+      const enable = typeof body.enabled === 'boolean' ? body.enabled : t.enabled === false;
+      t.enabled = enable;
+      if (!enable) {
+        stopTarget(t);
+        t.status = 'paused';
+        logVps('info', t.name, 'Target paused individually.');
+      } else {
+        t.restarts = 0;
+        t.lastError = null;
+        if (state.mode === 'obs') {
+          startTargetRelay(t, `${MEDIAMTX_RTMP}/${PAIRING.obsKey}`);
+        } else {
+          startTargetPipeRelay(t);
+        }
+        logVps('info', t.name, 'Target resumed individually.');
+      }
+      return sendJson(req, res, 200, { ok: true, ...getPublicStatus() });
+    } catch (err) {
+      return sendJson(req, res, 400, { ok: false, error: err.message });
+    }
   }
 
   if (pathname === '/api/stream/start' && req.method === 'POST') {
@@ -991,9 +1129,12 @@ const server = http.createServer(async (req, res) => {
         mode: FAILOVER_MODES.includes(fo.mode) ? fo.mode : 'animated',
         text: sanitizeFailoverText(fo.text),
         timeoutSec: Math.max(3, Math.min(30, parseInt(fo.timeoutSec, 10) || 6)),
+        useAudio: fo.useAudio !== false,
+        manual: false,
         active: false,
         count: 0,
       };
+      logVps('info', 'stream', `Started ${mode} stream to ${validTargets.length} target(s).`);
 
       for (const t of validTargets) state.targets.set(t.id, t);
 
@@ -1149,11 +1290,13 @@ server.on('upgrade', (req, socket) => {
       } else if (opcode === 0x02 && state.active && state.mode === 'browser' && state.activeWs === socket) {
         state.bytesIn += payload.length;
         state.lastDataAt = Date.now();
-        if (state.failover.active || !state.ingestFfmpeg) {
-          spawnBrowserFeeder();
-        }
-        if (state.ingestFfmpeg && state.ingestFfmpeg.stdin && state.ingestFfmpeg.stdin.writable) {
-          state.ingestFfmpeg.stdin.write(payload);
+        if (!state.failover.manual) {
+          if (state.failover.active || !state.ingestFfmpeg) {
+            spawnBrowserFeeder();
+          }
+          if (state.ingestFfmpeg && state.ingestFfmpeg.stdin && state.ingestFfmpeg.stdin.writable) {
+            state.ingestFfmpeg.stdin.write(payload);
+          }
         }
       }
     }
