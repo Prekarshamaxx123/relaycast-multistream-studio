@@ -195,7 +195,7 @@ function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
         const entry = websiteFrameEls.get(s.id);
         if (entry && localHtmlCache.has(p.localHtmlId)) {
           entry.bundle = localHtmlCache.get(p.localHtmlId);
-          entry.frame.src = `sandbox.html?v=20261231bl&r=${Date.now()}`;
+          entry.frame.src = `sandbox.html?v=20261231bm&r=${Date.now()}`;
           showToast('Reloaded local HTML bundle!', 'info');
         }
       });
@@ -3188,6 +3188,7 @@ function renderStage() {
     }
   }
   syncWebsiteIframes();
+  syncSourceSelectionBox();
 
   // Render PROGRAM monitor independently when Studio Mode is ON
   if (appState.studioMode && pCtx) {
@@ -5040,7 +5041,7 @@ function renderInspector() {
       if (!entry) return;
       if (p.localHtmlId && localHtmlCache.has(p.localHtmlId)) {
         entry.bundle = localHtmlCache.get(p.localHtmlId);
-        entry.frame.src = `sandbox.html?v=20261231bl&r=${Date.now()}`;
+        entry.frame.src = `sandbox.html?v=20261231bm&r=${Date.now()}`;
         showToast('Reloaded local HTML bundle!', 'info');
       } else if (p.url && isSafeHttpUrl(p.url)) {
         entry.frame.src = p.url;
@@ -6801,6 +6802,47 @@ function syncIframeChromaFilter(sourceId, entry, p) {
   } catch (_) {}
 }
 
+// Universal DOM Move/Resize selection box for all non-iframe sources (Mic, Camera, Screen, Image, Text, Lower-Third, etc.)
+function initSourceSelectionBox() {
+  const box = $('sourceSelectionBox');
+  const resizeH = $('sourceSelResize');
+  if (!box) return;
+  const startDrag = (ev, mode) => {
+    const s = selectedSource();
+    if (!s || !s.visible || s.locked || live.active || appState.layoutLocked || previewFailover || drawModeOn || pickingChromaForSourceId) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const pt = canvasCoords(ev);
+    dragState = { mode, sourceId: s.id, startX: pt.x, startY: pt.y, origX: s.x, origY: s.y, origW: s.w, origH: s.h };
+    canvas.classList.add('dragging');
+    $('canvasWrap')?.classList.add('dragging-source');
+  };
+  box.addEventListener('pointerdown', (ev) => {
+    if (ev.target === resizeH) return;
+    startDrag(ev, 'move');
+  });
+  resizeH?.addEventListener('pointerdown', (ev) => startDrag(ev, 'resize'));
+}
+initSourceSelectionBox();
+
+function syncSourceSelectionBox() {
+  const box = $('sourceSelectionBox');
+  if (!box) return;
+  const sel = selectedSource();
+  const isIframeType = sel && (sel.type === 'website' || sel.type === 'widget') && !websiteTabStreams.has(sel.id) && ((sel.props?.localHtmlId && localHtmlCache.has(sel.props.localHtmlId)) || (sel.type === 'website' && sel.props?.url && isSafeHttpUrl(sel.props.url)));
+  if (!sel || !sel.visible || live.active || previewFailover || drawModeOn || pickingChromaForSourceId || isIframeType) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  box.classList.toggle('locked', !!(appState.layoutLocked || sel.locked));
+  box.style.left = `${(sel.x / BASE_W) * 100}%`;
+  box.style.top = `${(sel.y / BASE_H) * 100}%`;
+  box.style.width = `${(sel.w / BASE_W) * 100}%`;
+  box.style.height = `${(sel.h / BASE_H) * 100}%`;
+  box.style.transform = sel.rotation ? `rotate(${sel.rotation}deg)` : '';
+}
+
 function removeIframeChromaFilter(_sourceId) {}
 
 // Synchronize live positioned <iframe> overlays for Website URL sources (only when NOT captured to canvas)
@@ -6847,7 +6889,7 @@ function syncWebsiteIframes() {
           // properly renders SVG chroma filters, animations, and images without blanking.
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
           frame.setAttribute('referrerpolicy', 'no-referrer');
-          frame.src = 'sandbox.html?v=20261231bl';
+          frame.src = 'sandbox.html?v=20261231bm';
         } else {
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
           frame.setAttribute('referrerpolicy', 'no-referrer');
