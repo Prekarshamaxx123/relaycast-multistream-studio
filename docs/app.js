@@ -33,6 +33,9 @@ const ICONS = {
   camera: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>',
   screen: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
   image: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+  video: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>',
+  title: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="10" x2="18" y2="10"/><line x1="6" y1="14" x2="13" y2="14"/></svg>',
+  ticker: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="8" width="20" height="8" rx="2"/><polyline points="10 10 12 12 10 14"/><line x1="14" y1="12" x2="18" y2="12"/></svg>',
   text: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>',
   lowerthird: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><line x1="6" y1="15" x2="18" y2="15"/></svg>',
   color: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/></svg>',
@@ -219,6 +222,175 @@ function getImage(src) {
   img.src = src;
   imageCache.set(src, img);
   return img;
+}
+
+// IndexedDB Local Video Library (stores uploaded intro/loop videos locally without 5MB localStorage limit)
+const MEDIA_DB_NAME = 'relaycast_media_db';
+const MEDIA_STORE = 'videos';
+let mediaDbPromise = null;
+function openMediaDb() {
+  if (mediaDbPromise) return mediaDbPromise;
+  mediaDbPromise = new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error('IndexedDB not supported'));
+    const req = indexedDB.open(MEDIA_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(MEDIA_STORE)) db.createObjectStore(MEDIA_STORE, { keyPath: 'id' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return mediaDbPromise;
+}
+async function saveVideoBlob(file) {
+  const db = await openMediaDb();
+  const entry = {
+    id: uid('vid'),
+    name: file.name || 'Video Clip',
+    size: file.size || 0,
+    type: file.type || 'video/mp4',
+    addedAt: Date.now(),
+    blob: file,
+  };
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(MEDIA_STORE, 'readwrite');
+    tx.objectStore(MEDIA_STORE).put(entry);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+  return entry;
+}
+async function listVideoEntries() {
+  const db = await openMediaDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(MEDIA_STORE, 'readonly');
+    const req = tx.objectStore(MEDIA_STORE).getAll();
+    req.onsuccess = () => resolve((req.result || []).map(({ blob, ...meta }) => meta));
+    req.onerror = () => reject(req.error);
+  });
+}
+async function getVideoBlob(id) {
+  const db = await openMediaDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(MEDIA_STORE, 'readonly');
+    const req = tx.objectStore(MEDIA_STORE).get(id);
+    req.onsuccess = () => resolve(req.result ? req.result.blob : null);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function deleteVideoEntry(id) {
+  const db = await openMediaDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(MEDIA_STORE, 'readwrite');
+    tx.objectStore(MEDIA_STORE).delete(id);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+  const cached = videoPlayerCache.get(id);
+  if (cached) {
+    try { cached.pause(); } catch (_) {}
+    if (cached.dataset.objUrl) URL.revokeObjectURL(cached.dataset.objUrl);
+    cached.remove();
+    videoPlayerCache.delete(id);
+  }
+}
+
+const videoPlayerCache = new Map(); // videoId -> HTMLVideoElement
+const videoLoadingSet = new Set();
+function getVideoPlayer(source) {
+  const vidId = source.props?.videoId;
+  if (!vidId) return null;
+  if (videoPlayerCache.has(vidId)) {
+    const el = videoPlayerCache.get(vidId);
+    el.loop = source.props?.loop !== false;
+    el.muted = source.props?.muted !== false;
+    return el;
+  }
+  if (videoLoadingSet.has(vidId)) return null;
+  videoLoadingSet.add(vidId);
+  getVideoBlob(vidId).then((blob) => {
+    videoLoadingSet.delete(vidId);
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const v = document.createElement('video');
+    v.src = url;
+    v.dataset.objUrl = url;
+    v.playsInline = true;
+    v.autoplay = true;
+    v.loop = source.props?.loop !== false;
+    v.muted = source.props?.muted !== false;
+    v.setAttribute('playsinline', '');
+    if (mediaSink) mediaSink.appendChild(v);
+    v.play().catch(() => {});
+    videoPlayerCache.set(vidId, v);
+  }).catch(() => videoLoadingSet.delete(vidId));
+  return null;
+}
+
+async function renderVideoLibrary() {
+  const box = $('videoLibraryList');
+  if (!box) return;
+  box.innerHTML = '';
+  try {
+    const items = await listVideoEntries();
+    if (!items.length) {
+      box.innerHTML = '<div class="muted tiny">No local videos uploaded yet.</div>';
+      return;
+    }
+    for (const v of items) {
+      const mb = (v.size / (1024 * 1024)).toFixed(1);
+      const el = document.createElement('div');
+      el.className = 'dock-item';
+      el.innerHTML = `
+        <div class="dock-item-main">
+          ${ICONS.video}
+          <span class="dock-item-title" title="${escapeHtml(v.name)}">${escapeHtml(v.name)} (${mb}MB)</span>
+        </div>
+        <div class="dock-item-actions">
+          <button class="btn btn-xs btn-primary" data-add-vid="${v.id}" data-vid-name="${escapeHtml(v.name)}">Add</button>
+          <button class="icon-btn" title="Delete" data-del-vid="${v.id}">${ICONS.trash}</button>
+        </div>
+      `;
+      box.appendChild(el);
+    }
+    box.querySelectorAll('[data-add-vid]').forEach((b) => b.addEventListener('click', () => {
+      const s = createSourceByType('video', {
+        name: b.dataset.vidName.slice(0, 28),
+        props: { videoId: b.dataset.addVid, loop: true, muted: true, fit: 'cover' },
+      });
+      activeScene().sources.push(s);
+      selectedSourceId = s.id;
+      saveState(); renderSources(); renderInspector(); openCategory('sources');
+      showToast('Video added to active scene!', 'ok');
+    }));
+    box.querySelectorAll('[data-del-vid]').forEach((b) => b.addEventListener('click', async () => {
+      await deleteVideoEntry(b.dataset.delVid);
+      renderVideoLibrary();
+      showToast('Local video deleted.', 'info');
+    }));
+  } catch (err) {
+    box.innerHTML = `<div class="muted tiny">Storage error: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function handleVideoUpload(file) {
+  if (!file) return;
+  try {
+    const entry = await saveVideoBlob(file);
+    await renderVideoLibrary();
+    const s = createSourceByType('video', {
+      name: entry.name.slice(0, 28),
+      props: { videoId: entry.id, loop: true, muted: true, fit: 'cover' },
+    });
+    activeScene().sources.push(s);
+    selectedSourceId = s.id;
+    saveState(); renderSources(); renderInspector();
+    showToast(`Uploaded "${entry.name}" & added to scene!`, 'ok');
+    logEvent('info', 'Video', `Saved local video "${entry.name}" (${(entry.size / 1048576).toFixed(1)} MB)`);
+  } catch (err) {
+    logEvent('error', 'Video', `Upload failed: ${err.message}`);
+    showToast(`Video upload failed: ${err.message}`, 'err');
+  }
 }
 
 const widgetChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('relaycast_widget') : null;
@@ -663,6 +835,74 @@ function renderSource(s, isExportFrame) {
       ctx.fillText('Screen Share Layer', cx, cy + 6);
       ctx.textAlign = 'left';
     }
+  } else if (s.type === 'video') {
+    const v = getVideoPlayer(s);
+    if (v && v.readyState >= 2 && v.videoWidth > 0) {
+      if (p.fit === 'contain') {
+        const vr = v.videoWidth / v.videoHeight, tr = s.w / s.h;
+        let dw = s.w, dh = s.h, dx = s.x, dy = s.y;
+        if (vr > tr) { dh = s.w / vr; dy = s.y + (s.h - dh) / 2; }
+        else { dw = s.h * vr; dx = s.x + (s.w - dw) / 2; }
+        ctx.drawImage(v, dx, dy, dw, dh);
+      } else {
+        drawCover(v, s.x, s.y, s.w, s.h);
+      }
+    } else if (!isExportFrame) {
+      ctx.fillStyle = 'rgba(30,41,59,0.65)';
+      ctx.fillRect(s.x, s.y, s.w, s.h);
+      ctx.strokeStyle = '#6366f1';
+      ctx.setLineDash([8, 6]);
+      ctx.strokeRect(s.x, s.y, s.w, s.h);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '600 17px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(p.videoId ? `Loading ${s.name}...` : 'No video selected', cx, cy + 5);
+      ctx.textAlign = 'left';
+    }
+  } else if (s.type === 'title') {
+    const bg = p.bgColor || 'rgba(11, 14, 20, 0.84)';
+    const accent = p.accent || '#6366f1';
+    const titleSize = Number(p.titleSize) || 32;
+    const subSize = Number(p.subSize) || 18;
+    if (bg !== 'transparent') {
+      ctx.fillStyle = bg;
+      ctx.fillRect(s.x, s.y, s.w, s.h);
+    }
+    ctx.fillStyle = accent;
+    ctx.fillRect(s.x, s.y, 7, s.h);
+    ctx.textBaseline = 'middle';
+    const hasSub = !!(p.subtitle && p.subtitle.trim());
+    ctx.fillStyle = p.color || '#f8fafc';
+    ctx.font = `700 ${titleSize}px Inter, system-ui, sans-serif`;
+    ctx.fillText(p.title || 'Title Banner', s.x + 22, hasSub ? s.y + s.h * 0.38 : s.y + s.h * 0.5, s.w - 34);
+    if (hasSub) {
+      ctx.fillStyle = p.subColor || '#a5b4fc';
+      ctx.font = `500 ${subSize}px Inter, system-ui, sans-serif`;
+      ctx.fillText(p.subtitle, s.x + 22, s.y + s.h * 0.72, s.w - 34);
+    }
+    ctx.textBaseline = 'alphabetic';
+  } else if (s.type === 'ticker') {
+    const bg = p.bgColor || 'rgba(11, 14, 20, 0.92)';
+    const fontSize = Number(p.fontSize) || 20;
+    const speed = Number(p.speed) || 1.8;
+    ctx.fillStyle = bg;
+    ctx.fillRect(s.x, s.y, s.w, s.h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(s.x, s.y, s.w, s.h);
+    ctx.clip();
+    ctx.fillStyle = p.color || '#f1f5f9';
+    ctx.font = `500 ${fontSize}px Inter, system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+    const chunk = `${p.text || 'Scrolling ticker message'}     |     `;
+    const tw = Math.max(120, ctx.measureText(chunk).width);
+    const offset = (tickerOffset * speed) % tw;
+    for (let x = s.x - offset; x < s.x + s.w; x += tw) {
+      ctx.fillText(chunk, x, s.y + s.h / 2);
+    }
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
   } else if (s.type === 'image') {
     const img = getImage(p.src);
     if (img && img.complete && img.naturalWidth > 0) {
@@ -1002,6 +1242,9 @@ function createSourceByType(type, overrides = {}) {
   const base = { id: uid('src'), type, name: overrides.name || type, x: 120, y: 90, w: 420, h: 240, opacity: 100, rotation: 0, visible: true, locked: false, props: {} };
   if (type === 'camera') return { ...base, name: 'Camera', x: 920, y: 40, w: 320, h: 180, props: { borderColor: accent, borderWidth: 2 }, ...overrides };
   if (type === 'screen') return { ...base, name: 'Screen Share', x: 0, y: 0, w: 1280, h: 720, ...overrides };
+  if (type === 'video') return { ...base, name: 'Video Clip', x: 0, y: 0, w: 1280, h: 720, props: { videoId: '', loop: true, muted: true, fit: 'cover' }, ...overrides };
+  if (type === 'title') return { ...base, name: 'Title Banner', x: 32, y: 550, w: 540, h: 86, props: { title: 'Live Title', subtitle: '@yourchannel', titleSize: 30, subSize: 17, color: '#f8fafc', subColor: '#a5b4fc', bgColor: 'rgba(11,14,20,0.85)', accent }, ...overrides };
+  if (type === 'ticker') return { ...base, name: 'Ticker Bar', x: 0, y: 672, w: 1280, h: 48, props: { text: 'Breaking news or live announcement goes here', fontSize: 20, speed: 1.8, color: '#f1f5f9', bgColor: 'rgba(11,14,20,0.92)' }, ...overrides };
   if (type === 'text') return { ...base, name: 'Text Label', x: 340, y: 280, w: 600, h: 100, props: { text: 'New Text', fontSize: 44, color: '#ffffff', bgColor: hexToRgba(accent, 0.2), bold: true }, ...overrides };
   if (type === 'image') return { ...base, name: 'Image', x: 32, y: 32, w: 180, h: 180, props: { src: '' }, ...overrides };
   if (type === 'lowerthird') return { ...base, name: 'Lower-Third', x: 0, y: 580, w: 1280, h: 140, props: { title: 'Live Now', subtitle: '@yourchannel', ticker: 'Thanks for watching!', accent }, ...overrides };
@@ -1118,6 +1361,15 @@ $('quickImageInput').addEventListener('change', (e) => {
   reader.readAsDataURL(file);
 });
 
+$('quickVideoInput').addEventListener('change', (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  handleVideoUpload(f);
+});
+$('libraryVideoInput').addEventListener('change', (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  handleVideoUpload(f);
+});
+
 $('toggleWidgetPreviewBtn').addEventListener('click', () => {
   appState.showWidgetFrames = !appState.showWidgetFrames;
   $('toggleWidgetPreviewBtn').textContent = `Widgets: ${appState.showWidgetFrames ? 'On' : 'Off'}`;
@@ -1220,7 +1472,61 @@ function renderInspector() {
     dyn.appendChild(w);
     return w.querySelector('input');
   };
-  if (s.type === 'text') {
+  if (s.type === 'video') {
+    const ctrl = document.createElement('div');
+    ctrl.className = 'row-gap wrap mt-sm';
+    ctrl.innerHTML = `
+      <button class="btn btn-xs btn-primary" id="vidPlayPauseBtn">Play / Pause</button>
+      <button class="btn btn-xs btn-ghost" id="vidRestartBtn">Restart</button>
+      <button class="btn btn-xs btn-ghost" id="vidMuteBtn">${p.muted !== false ? 'Unmute' : 'Mute'}</button>
+    `;
+    dyn.appendChild(ctrl);
+    ctrl.querySelector('#vidPlayPauseBtn').addEventListener('click', () => {
+      const v = videoPlayerCache.get(p.videoId);
+      if (!v) return;
+      if (v.paused) v.play().catch(() => {}); else v.pause();
+    });
+    ctrl.querySelector('#vidRestartBtn').addEventListener('click', () => {
+      const v = videoPlayerCache.get(p.videoId);
+      if (v) { v.currentTime = 0; v.play().catch(() => {}); }
+    });
+    ctrl.querySelector('#vidMuteBtn').addEventListener('click', (e) => {
+      p.muted = p.muted === false ? true : false;
+      const v = videoPlayerCache.get(p.videoId);
+      if (v) v.muted = p.muted;
+      e.target.textContent = p.muted ? 'Unmute' : 'Mute';
+      saveState();
+    });
+    const loopLabel = document.createElement('label');
+    loopLabel.className = 'checkbox-row mt-sm';
+    loopLabel.innerHTML = `<input type="checkbox" ${p.loop !== false ? 'checked' : ''} /><span>Loop Video</span>`;
+    loopLabel.querySelector('input').addEventListener('change', (e) => {
+      p.loop = e.target.checked;
+      const v = videoPlayerCache.get(p.videoId);
+      if (v) v.loop = p.loop;
+      saveState();
+    });
+    dyn.appendChild(loopLabel);
+    const fitWrap = document.createElement('label');
+    fitWrap.className = 'field';
+    fitWrap.innerHTML = `<span>Scale Mode</span><select><option value="cover" ${p.fit !== 'contain' ? 'selected' : ''}>Cover (Fill)</option><option value="contain" ${p.fit === 'contain' ? 'selected' : ''}>Contain (Fit)</option></select>`;
+    fitWrap.querySelector('select').addEventListener('change', (e) => { p.fit = e.target.value; saveState(); });
+    dyn.appendChild(fitWrap);
+  } else if (s.type === 'title') {
+    addField('Title Text', `<input type="text" value="${escapeHtml(p.title || '')}" />`).addEventListener('input', (e) => { p.title = e.target.value; saveState(); });
+    addField('Subtitle Text', `<input type="text" value="${escapeHtml(p.subtitle || '')}" />`).addEventListener('input', (e) => { p.subtitle = e.target.value; saveState(); });
+    addField('Title Font Size', `<input type="number" min="14" max="120" value="${Number(p.titleSize) || 30}" />`).addEventListener('input', (e) => { p.titleSize = Number(e.target.value); saveState(); });
+    addField('Subtitle Font Size', `<input type="number" min="12" max="72" value="${Number(p.subSize) || 17}" />`).addEventListener('input', (e) => { p.subSize = Number(e.target.value); saveState(); });
+    addField('Title Color', `<input type="color" value="${escapeHtml(p.color || '#f8fafc')}" />`).addEventListener('input', (e) => { p.color = e.target.value; saveState(); });
+    addField('Accent Color', `<input type="color" value="${escapeHtml(p.accent || '#6366f1')}" />`).addEventListener('input', (e) => { p.accent = e.target.value; saveState(); });
+    addField('Background (CSS)', `<input type="text" value="${escapeHtml(p.bgColor || 'rgba(11,14,20,0.85)')}" />`).addEventListener('input', (e) => { p.bgColor = e.target.value; saveState(); });
+  } else if (s.type === 'ticker') {
+    addField('Ticker Text', `<input type="text" value="${escapeHtml(p.text || '')}" />`).addEventListener('input', (e) => { p.text = e.target.value; saveState(); });
+    addField('Font Size', `<input type="number" min="12" max="72" value="${Number(p.fontSize) || 20}" />`).addEventListener('input', (e) => { p.fontSize = Number(e.target.value); saveState(); });
+    addField('Scroll Speed', `<input type="number" min="0.4" max="8" step="0.2" value="${Number(p.speed) || 1.8}" />`).addEventListener('input', (e) => { p.speed = Number(e.target.value); saveState(); });
+    addField('Text Color', `<input type="color" value="${escapeHtml(p.color || '#f1f5f9')}" />`).addEventListener('input', (e) => { p.color = e.target.value; saveState(); });
+    addField('Background (CSS)', `<input type="text" value="${escapeHtml(p.bgColor || 'rgba(11,14,20,0.92)')}" />`).addEventListener('input', (e) => { p.bgColor = e.target.value; saveState(); });
+  } else if (s.type === 'text') {
     addField('Text', `<input type="text" value="${escapeHtml(p.text || '')}" />`).addEventListener('input', (e) => { p.text = e.target.value; saveState(); });
     addField('Font Size', `<input type="number" min="12" max="160" value="${Number(p.fontSize) || 40}" />`).addEventListener('input', (e) => { p.fontSize = Number(e.target.value); saveState(); });
     addField('Text Color', `<input type="color" value="${escapeHtml(p.color || '#ffffff')}" />`).addEventListener('input', (e) => { p.color = e.target.value; saveState(); });
@@ -1230,6 +1536,74 @@ function renderInspector() {
   } else if (s.type === 'camera') {
     addField('Border Color', `<input type="color" value="${escapeHtml(p.borderColor || '#6366f1')}" />`).addEventListener('input', (e) => { p.borderColor = e.target.value; saveState(); });
     addField('Border Width', `<input type="number" min="0" max="20" value="${Number(p.borderWidth) || 0}" />`).addEventListener('input', (e) => { p.borderWidth = Number(e.target.value); saveState(); });
+  } else if (s.type === 'video') {
+    const v = getVideoPlayer(s);
+    if (v && v.readyState >= 2 && v.videoWidth > 0) {
+      if (p.fit === 'contain') {
+        const vr = v.videoWidth / v.videoHeight, tr = s.w / s.h;
+        let dw = s.w, dh = s.h, dx = s.x, dy = s.y;
+        if (vr > tr) { dh = s.w / vr; dy = s.y + (s.h - dh) / 2; }
+        else { dw = s.h * vr; dx = s.x + (s.w - dw) / 2; }
+        ctx.drawImage(v, dx, dy, dw, dh);
+      } else {
+        drawCover(v, s.x, s.y, s.w, s.h);
+      }
+    } else if (!isExportFrame) {
+      ctx.fillStyle = 'rgba(30,41,59,0.65)';
+      ctx.fillRect(s.x, s.y, s.w, s.h);
+      ctx.strokeStyle = '#6366f1';
+      ctx.setLineDash([8, 6]);
+      ctx.strokeRect(s.x, s.y, s.w, s.h);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '600 17px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(p.videoId ? `Loading ${s.name}...` : 'No video selected', cx, cy + 5);
+      ctx.textAlign = 'left';
+    }
+  } else if (s.type === 'title') {
+    const bg = p.bgColor || 'rgba(11, 14, 20, 0.84)';
+    const accent = p.accent || '#6366f1';
+    const titleSize = Number(p.titleSize) || 32;
+    const subSize = Number(p.subSize) || 18;
+    if (bg !== 'transparent') {
+      ctx.fillStyle = bg;
+      ctx.fillRect(s.x, s.y, s.w, s.h);
+    }
+    ctx.fillStyle = accent;
+    ctx.fillRect(s.x, s.y, 7, s.h);
+    ctx.textBaseline = 'middle';
+    const hasSub = !!(p.subtitle && p.subtitle.trim());
+    ctx.fillStyle = p.color || '#f8fafc';
+    ctx.font = `700 ${titleSize}px Inter, system-ui, sans-serif`;
+    ctx.fillText(p.title || 'Title Banner', s.x + 22, hasSub ? s.y + s.h * 0.38 : s.y + s.h * 0.5, s.w - 34);
+    if (hasSub) {
+      ctx.fillStyle = p.subColor || '#a5b4fc';
+      ctx.font = `500 ${subSize}px Inter, system-ui, sans-serif`;
+      ctx.fillText(p.subtitle, s.x + 22, s.y + s.h * 0.72, s.w - 34);
+    }
+    ctx.textBaseline = 'alphabetic';
+  } else if (s.type === 'ticker') {
+    const bg = p.bgColor || 'rgba(11, 14, 20, 0.92)';
+    const fontSize = Number(p.fontSize) || 20;
+    const speed = Number(p.speed) || 1.8;
+    ctx.fillStyle = bg;
+    ctx.fillRect(s.x, s.y, s.w, s.h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(s.x, s.y, s.w, s.h);
+    ctx.clip();
+    ctx.fillStyle = p.color || '#f1f5f9';
+    ctx.font = `500 ${fontSize}px Inter, system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+    const chunk = `${p.text || 'Scrolling ticker message'}     |     `;
+    const tw = Math.max(120, ctx.measureText(chunk).width);
+    const offset = (tickerOffset * speed) % tw;
+    for (let x = s.x - offset; x < s.x + s.w; x += tw) {
+      ctx.fillText(chunk, x, s.y + s.h / 2);
+    }
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
   } else if (s.type === 'image') {
     addField('Image URL', `<input type="url" value="${escapeHtml((p.src || '').startsWith('data:') ? '' : (p.src || ''))}" placeholder="https://.../logo.png" />`).addEventListener('change', (e) => {
       if (!e.target.value || isSafeHttpUrl(e.target.value)) { p.src = e.target.value; saveState(); }
@@ -1856,6 +2230,7 @@ function refreshAllUi() {
   $('failoverTimeoutInput').value = appState.failover.timeoutSec || 6;
   renderStats();
   renderLogs();
+  renderVideoLibrary();
 }
 refreshAllUi();
 
