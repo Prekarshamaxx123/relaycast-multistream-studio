@@ -166,7 +166,9 @@ function createDefaultState() {
     lastView: 'home',
     lastCategory: 'sources',
     chatUrl: '',
-    failover: { mode: 'animated', text: 'Reconnecting... Please wait', timeoutSec: 6 },
+    failover: { mode: 'animated', text: 'Reconnecting... Please wait', timeoutSec: 6, useAudio: true },
+    transitionStyle: 'fade',
+    autoRecordOnLive: false,
     slotMedia: { intro: '', break: '', ending: '', failover: '' }, // IndexedDB media IDs per slot
     fx: { active: [], intensity: 60 },
     defaultLayoutOverrides: {}, // layoutId -> { cam: {...}, scr: {...} }
@@ -279,7 +281,10 @@ function drawScrollingStrip(targetCtx, sourceId, x, y, w, h, opts) {
 let previewFailover = false;
 let previewTemplateScene = null; // Preview a default Intro template on the canvas WITHOUT adding it to Scenes!
 let currentFailoverCount = 0;
-let vpsFailoverMedia = null; // { exists, ext, kind, sizeBytes, updatedAt } reported by VPS
+let vpsFailoverMedia = null; // { exists, ext, kind, hasAudio, sizeBytes, updatedAt } reported by VPS
+let manualFailoverActive = false;
+let bitrateHistory = [];
+let activeAlertCard = null; // { type, title, subtitle, until }
 let showSafeGrid = false;
 let snapGuideX = false;
 let snapGuideY = false;
@@ -1000,6 +1005,7 @@ function renderMediaSlots(items = []) {
 
   syncFailoverMediaSelect(items);
   renderFailoverStorageStatus(items);
+  if (typeof refreshStorageMeter === 'function') refreshStorageMeter();
 
   box.querySelectorAll('[data-run-slot]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -2369,6 +2375,8 @@ function renderSource(s, isExportFrame) {
     const shape = p.shape || 'rect';
     if (v && v.readyState >= 2 && v.videoWidth > 0) {
       v.playbackRate = Math.max(0.25, Math.min(2, Number(p.playbackRate) || 1));
+      v.volume = Math.max(0, Math.min(1, Number(p.volume ?? 100) / 100));
+      v.muted = p.muted !== false;
       ctx.save();
       applyShapeClip(ctx, s.x, s.y, s.w, s.h, shape);
       if (p.chromaEnabled) {
@@ -2700,6 +2708,9 @@ function renderStage() {
   if (pinnedMessage && pinnedMessage.text) {
     drawPinnedCard(ctx, pinnedMessage);
   }
+  if (activeAlertCard && Date.now() < activeAlertCard.until) {
+    drawAlertPopupCard(ctx, activeAlertCard);
+  }
   renderLiveFx(ctx);
   ctx.restore();
 
@@ -2715,13 +2726,30 @@ function renderStage() {
     const progScene = appState.scenes.find((s) => s.id === appState.programSceneId) || activeScene();
     const prevScene = transitionFromSceneId ? appState.scenes.find((s) => s.id === transitionFromSceneId) : null;
     if (prevScene && transitionAlpha < 1) {
-      renderSceneInto(pCtx, programCanvas, prevScene, true);
-      pCtx.save();
-      pCtx.globalAlpha = transitionAlpha;
-      if (progScene) renderSceneInto(pCtx, programCanvas, progScene, true);
-      pCtx.restore();
-      transitionAlpha = Math.min(1, transitionAlpha + 0.06);
-      if (transitionAlpha >= 1) transitionFromSceneId = null;
+      const trStyle = appState.transitionStyle || 'fade';
+      if (trStyle === 'cut') {
+        if (progScene) renderSceneInto(pCtx, programCanvas, progScene, true);
+        transitionAlpha = 1;
+        transitionFromSceneId = null;
+      } else {
+        renderSceneInto(pCtx, programCanvas, prevScene, true);
+        pCtx.save();
+        if (trStyle === 'slide') {
+          pCtx.translate((1 - transitionAlpha) * BASE_W, 0);
+        } else if (trStyle === 'zoom') {
+          const z = 0.85 + transitionAlpha * 0.15;
+          pCtx.globalAlpha = transitionAlpha;
+          pCtx.translate(BASE_W / 2, BASE_H / 2);
+          pCtx.scale(z, z);
+          pCtx.translate(-BASE_W / 2, -BASE_H / 2);
+        } else {
+          pCtx.globalAlpha = transitionAlpha;
+        }
+        if (progScene) renderSceneInto(pCtx, programCanvas, progScene, true);
+        pCtx.restore();
+        transitionAlpha = Math.min(1, transitionAlpha + 0.06);
+        if (transitionAlpha >= 1) transitionFromSceneId = null;
+      }
     } else if (progScene) {
       renderSceneInto(pCtx, programCanvas, progScene, true);
     }
@@ -2734,6 +2762,7 @@ function renderStage() {
       pCtx.fillText('LIVE', BASE_W - 82, 40);
     }
     if (pinnedMessage && pinnedMessage.text) drawPinnedCard(pCtx, pinnedMessage);
+    if (activeAlertCard && Date.now() < activeAlertCard.until) drawAlertPopupCard(pCtx, activeAlertCard);
     renderLiveFx(pCtx);
     pCtx.restore();
   }
@@ -2756,6 +2785,41 @@ function drawPinnedCard(targetCtx, msg) {
   targetCtx.font = '500 20px Inter, system-ui, sans-serif';
   targetCtx.fillText(msg.text || '', bx + 20, by + 58, bw - 34);
   targetCtx.restore();
+}
+
+function drawAlertPopupCard(targetCtx, alert) {
+  const rem = (alert.until - Date.now()) / 1000;
+  const alpha = rem < 0.6 ? Math.max(0, rem / 0.6) : 1;
+  const col = alert.type === 'sub' ? '#a855f7' : alert.type === 'donation' ? '#eab308' : alert.type === 'like' ? '#ec4899' : '#38bdf8';
+  const bw = 420, bh = 88, bx = (BASE_W - bw) / 2, by = 44;
+  targetCtx.save();
+  targetCtx.globalAlpha = alpha;
+  targetCtx.fillStyle = 'rgba(9, 13, 24, 0.94)';
+  drawRoundedRectPath(targetCtx, bx, by, bw, bh, 14);
+  targetCtx.fill();
+  targetCtx.strokeStyle = col;
+  targetCtx.lineWidth = 2.5;
+  targetCtx.shadowColor = col; targetCtx.shadowBlur = 16;
+  targetCtx.stroke();
+  targetCtx.shadowBlur = 0;
+  targetCtx.textAlign = 'center';
+  targetCtx.fillStyle = col;
+  targetCtx.font = '800 13px Inter, system-ui, sans-serif';
+  targetCtx.fillText(String(alert.badge || 'NEW ALERT').toUpperCase(), bx + bw / 2, by + 26);
+  targetCtx.fillStyle = '#f8fafc';
+  targetCtx.font = '700 22px Inter, system-ui, sans-serif';
+  targetCtx.fillText(alert.title || 'New Follower!', bx + bw / 2, by + 54, bw - 32);
+  targetCtx.fillStyle = '#94a3b8';
+  targetCtx.font = '500 13px Inter, system-ui, sans-serif';
+  targetCtx.fillText(alert.subtitle || 'Thank you for supporting the stream', bx + bw / 2, by + 74, bw - 32);
+  targetCtx.restore();
+}
+
+function triggerViewerAlert(type = 'follow', title = 'New Follower!', subtitle = 'Thanks for watching live!') {
+  const badges = { follow: 'NEW FOLLOWER', like: 'STREAM LIKE', sub: 'NEW SUBSCRIBER', donation: 'SUPER CHAT' };
+  activeAlertCard = { type, badge: badges[type] || 'ALERT', title, subtitle, until: Date.now() + 4500 };
+  if (typeof playSfx === 'function') { try { playSfx('ding'); } catch (_) {} }
+  showToast(`Alert triggered: ${title}`, 'ok');
 }
 
 function renderSceneInto(targetCtx, targetCanvas, scene, isExport) {
@@ -3314,7 +3378,7 @@ $('toggleWidgetPreviewBtn').addEventListener('click', () => {
 function updateStudioModeUi() {
   const on = !!appState.studioMode;
   $('toggleStudioModeBtn').classList.toggle('on', on);
-  $('toggleStudioModeBtn').textContent = on ? 'Studio Mode: On' : 'Studio Mode';
+  $('toggleStudioModeBtn').textContent = on ? 'Dual: On' : 'Dual';
   $('stageFrame').classList.toggle('dual', on);
   $('transitionCol').classList.toggle('hidden', !on);
   $('programWrap').classList.toggle('hidden', !on);
@@ -3948,6 +4012,7 @@ function renderInspector() {
     ctrl.querySelector('#vidRestartBtn').addEventListener('click', () => { const v = videoPlayerCache.get(p.videoId); if (v) { v.currentTime = 0; v.play().catch(() => {}); } });
     ctrl.querySelector('#vidMuteBtn').addEventListener('click', (e) => { p.muted = p.muted === false ? true : false; const v = videoPlayerCache.get(p.videoId); if (v) v.muted = p.muted; e.target.textContent = p.muted ? 'Unmute' : 'Mute'; saveState(); });
     addCheck('Loop Video', p.loop !== false, (v) => { p.loop = v; const el = videoPlayerCache.get(p.videoId); if (el) el.loop = v; });
+    addSlider('Volume %', Number(p.volume ?? 100), 0, 100, 1, '%', (v) => { p.volume = v; const el = videoPlayerCache.get(p.videoId); if (el) el.volume = v / 100; });
     addSlider('Playback Speed', Number(p.playbackRate) || 1, 0.25, 2, 0.25, 'x', (v) => { p.playbackRate = v; const el = videoPlayerCache.get(p.videoId); if (el) el.playbackRate = v; });
     addSelect('Scale Mode', p.fit || 'cover', [['cover', 'Cover (Fill)'], ['contain', 'Contain (Fit)']], (v) => { p.fit = v; });
     addSelect('Frame Shape', p.shape || 'rect', shapeOptions, (v) => { p.shape = v; });
@@ -4713,6 +4778,7 @@ function exportFullBackup() {
     plugins: appState.plugins, themeId: appState.themeId, audio: appState.audio,
     qualityMode: appState.qualityMode, streamMode: appState.streamMode,
     showWidgetFrames: appState.showWidgetFrames, failover: appState.failover,
+    transitionStyle: appState.transitionStyle, autoRecordOnLive: appState.autoRecordOnLive,
     slotMedia: appState.slotMedia, chatUrl: appState.chatUrl, stats: appState.stats,
     fx: appState.fx, defaultLayoutOverrides: appState.defaultLayoutOverrides, customLayouts: appState.customLayouts,
     destinations: includeKeys ? appState.destinations : appState.destinations.map(({ key, ...rest }) => ({ ...rest, key: '' })),
@@ -4780,6 +4846,8 @@ function importAnyBackupOrObs(data) {
     if (typeof data.layoutLocked === 'boolean') appState.layoutLocked = data.layoutLocked;
     if (typeof data.showWidgetFrames === 'boolean') appState.showWidgetFrames = data.showWidgetFrames;
     if (data.failover) appState.failover = { ...appState.failover, ...data.failover };
+    if (data.transitionStyle) appState.transitionStyle = data.transitionStyle;
+    if (typeof data.autoRecordOnLive === 'boolean') appState.autoRecordOnLive = data.autoRecordOnLive;
     if (data.slotMedia) appState.slotMedia = { ...appState.slotMedia, ...data.slotMedia };
     if (data.fx) appState.fx = { ...appState.fx, ...data.fx };
     if (data.defaultLayoutOverrides) appState.defaultLayoutOverrides = data.defaultLayoutOverrides;
@@ -4875,9 +4943,27 @@ function renderDestinations() {
     `;
     list.appendChild(row);
     const q = document.createElement('div'); q.className = 'dock-item';
-    q.innerHTML = `<label class="dock-item-main" style="cursor:pointer;"><input type="checkbox" ${d.enabled ? 'checked' : ''} data-toggle="${d.id}" /><span class="dock-item-title">${escapeHtml(d.name)}</span></label><span class="status-tag ${st}">${st}</span>`;
+    const liveBtns = live.active ? `
+      <div class="live-target-actions">
+        <button class="btn btn-xs btn-ghost" data-live-restart="${d.id}" title="Restart this platform only">Restart</button>
+        <button class="btn btn-xs btn-ghost" data-live-pause="${d.id}" data-paused="${st === 'paused' ? '1' : '0'}">${st === 'paused' ? 'Resume' : 'Pause'}</button>
+      </div>` : '';
+    q.innerHTML = `<div style="width:100%;"><div class="row-gap space-between"><label class="dock-item-main" style="cursor:pointer;"><input type="checkbox" ${d.enabled ? 'checked' : ''} data-toggle="${d.id}" /><span class="dock-item-title">${escapeHtml(d.name)}</span></label><span class="status-tag ${st}">${st}</span></div>${liveBtns}</div>`;
     quick.appendChild(q);
   }
+  quick.querySelectorAll('[data-live-restart]').forEach((btn) => btn.addEventListener('click', async () => {
+    try {
+      await vpsFetch('/api/target/restart', { method: 'POST', body: JSON.stringify({ id: btn.dataset.liveRestart }) });
+      showToast('Platform restarted without dropping others!', 'ok');
+    } catch (err) { showToast(`Restart failed: ${err.message}`, 'err'); }
+  }));
+  quick.querySelectorAll('[data-live-pause]').forEach((btn) => btn.addEventListener('click', async () => {
+    const isPaused = btn.dataset.paused === '1';
+    try {
+      await vpsFetch('/api/target/toggle', { method: 'POST', body: JSON.stringify({ id: btn.dataset.livePause, enabled: isPaused }) });
+      showToast(isPaused ? 'Platform resumed!' : 'Platform paused (others still live).', 'info');
+    } catch (err) { showToast(`Toggle failed: ${err.message}`, 'err'); }
+  }));
   document.querySelectorAll('[data-toggle]').forEach((cb) => cb.addEventListener('change', (e) => {
     const t = appState.destinations.find((x) => x.id === e.target.dataset.toggle);
     if (t) { t.enabled = e.target.checked; saveState(); renderDestinations(); }
@@ -5037,6 +5123,10 @@ async function goLive() {
       live.profileIdx = 3; applyQualityLabel();
       await connectBrowserIngestWs(chosen.mime);
     }
+    if (appState.autoRecordOnLive && !localRec) {
+      try { $('localRecBtn').click(); } catch (_) {}
+    }
+    bitrateHistory = [];
     live.active = true; live.startedAt = Date.now(); live.bytesSentWindow = 0; live.lastSendSample = Date.now();
     $('goLiveBtn').classList.add('hidden'); $('stopLiveBtn').classList.remove('hidden'); $('liveTimerPill').classList.remove('hidden');
     $('stageBadge').textContent = mode === 'obs' ? 'OBS LIVE' : 'LIVE'; $('stageBadge').classList.add('live');
@@ -5047,18 +5137,36 @@ async function goLive() {
       $('liveTimerText').textContent = `LIVE ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
       renderStats();
       const dt = (Date.now() - live.lastSendSample) / 1000;
-      if (dt >= 2 && mode === 'browser') { live.measuredKbps = Math.round((live.bytesSentWindow * 8) / 1000 / dt); $('bitrateText').textContent = `${live.measuredKbps} kbps`; live.bytesSentWindow = 0; live.lastSendSample = Date.now(); }
+      if (dt >= 2 && mode === 'browser') {
+        live.measuredKbps = Math.round((live.bytesSentWindow * 8) / 1000 / dt);
+        $('bitrateText').textContent = `${live.measuredKbps} kbps`;
+        bitrateHistory.push(live.measuredKbps);
+        if (bitrateHistory.length > 40) bitrateHistory.shift();
+        if (window.RelayCastHealth) window.RelayCastHealth.drawBitrateSparkline($('bitrateSparkline'), bitrateHistory, currentProfile().videoBps / 1000);
+        live.bytesSentWindow = 0; live.lastSendSample = Date.now();
+      }
     }, 1000);
     live.statusTimer = setInterval(async () => {
       try {
         const st = await vpsFetch('/api/status');
-        if (mode === 'obs') $('bitrateText').textContent = `${st.bitrateKbpsIn || 0} kbps`;
+        if (mode === 'obs') {
+          const kb = st.bitrateKbpsIn || 0;
+          $('bitrateText').textContent = `${kb} kbps`;
+          bitrateHistory.push(kb);
+          if (bitrateHistory.length > 40) bitrateHistory.shift();
+          if (window.RelayCastHealth) window.RelayCastHealth.drawBitrateSparkline($('bitrateSparkline'), bitrateHistory, currentProfile().videoBps / 1000);
+        }
         if (Object.prototype.hasOwnProperty.call(st, 'failoverMedia')) {
           vpsFailoverMedia = st.failoverMedia || null;
         }
         if (st.failover) {
           currentFailoverCount = st.failover.count || 0;
-          if (st.failover.active) $('stageBadge').textContent = 'FAILOVER ACTIVE';
+          manualFailoverActive = !!st.failover.manual;
+          if ($('manualFailoverBtn')) {
+            $('manualFailoverBtn').classList.toggle('active-brb', manualFailoverActive);
+            $('manualFailoverBtn').textContent = manualFailoverActive ? 'Return to Live Feed' : 'Send Live to BRB / Failover';
+          }
+          if (st.failover.active) $('stageBadge').textContent = manualFailoverActive ? 'BRB ACTIVE' : 'FAILOVER ACTIVE';
           else $('stageBadge').textContent = mode === 'obs' ? 'OBS LIVE' : 'LIVE';
         }
         live.targetStatuses.clear(); for (const t of st.targets || []) live.targetStatuses.set(t.id, t.status);
@@ -5225,3 +5333,249 @@ setInterval(() => {
     tryAutoConnectVps();
   }
 }, 15000);
+
+// === PRO STUDIO UPGRADES: Manual BRB, Audio, Latency, Sparkline, VPS Logs, ZIP Bundle, Remote & PWA ===
+if ($('failoverUseAudioCheck')) {
+  $('failoverUseAudioCheck').checked = appState.failover.useAudio !== false;
+  $('failoverUseAudioCheck').addEventListener('change', (e) => {
+    appState.failover.useAudio = e.target.checked;
+    saveState();
+    showToast(e.target.checked ? 'Failover video audio enabled.' : 'Failover video will be silent.', 'info');
+  });
+}
+if ($('autoRecordOnLiveCheck')) {
+  $('autoRecordOnLiveCheck').checked = !!appState.autoRecordOnLive;
+  $('autoRecordOnLiveCheck').addEventListener('change', (e) => {
+    appState.autoRecordOnLive = e.target.checked;
+    saveState();
+    showToast(e.target.checked ? 'Auto-record enabled on Go Live!' : 'Auto-record disabled.', 'info');
+  });
+}
+if ($('transitionStyleSelect')) {
+  $('transitionStyleSelect').value = appState.transitionStyle || 'fade';
+  $('transitionStyleSelect').addEventListener('change', (e) => {
+    appState.transitionStyle = e.target.value;
+    saveState();
+    showToast(`Transition set to ${e.target.value.toUpperCase()}`, 'info');
+  });
+}
+if ($('manualFailoverBtn')) {
+  $('manualFailoverBtn').addEventListener('click', async () => {
+    if (!live.active) {
+      previewFailover = !previewFailover;
+      $('previewFailoverBtn').textContent = previewFailover ? 'Exit Failover Preview' : 'Preview Failover Screen';
+      showToast('Go Live first to push BRB to viewers (showing local preview instead).', 'info');
+      return;
+    }
+    try {
+      const next = !manualFailoverActive;
+      const st = await vpsFetch('/api/failover/manual', {
+        method: 'POST',
+        body: JSON.stringify({ active: next, mode: appState.failover.mode, text: appState.failover.text, useAudio: appState.failover.useAudio !== false }),
+      });
+      manualFailoverActive = !!st.failover?.manual;
+      $('manualFailoverBtn').classList.toggle('active-brb', manualFailoverActive);
+      $('manualFailoverBtn').textContent = manualFailoverActive ? 'Return to Live Feed' : 'Send Live to BRB / Failover';
+      showToast(manualFailoverActive ? 'Viewers now see BRB / Failover screen!' : 'Returned to live feed!', 'ok');
+    } catch (err) {
+      showToast(`Manual BRB failed: ${err.message}`, 'err');
+    }
+  });
+}
+if ($('testLatencyBtn')) {
+  $('testLatencyBtn').addEventListener('click', async () => {
+    const out = $('latencyResultText');
+    if (!appState.vps.url) { if (out) out.textContent = 'Enter your VPS HTTPS URL in the VPS tab first.'; return showToast('Configure VPS URL first.', 'warn'); }
+    if (out) out.textContent = 'Testing VPS latency (3 pings)...';
+    try {
+      const res = await window.RelayCastHealth.runVpsLatencyTest(normalizeVpsUrl(appState.vps.url), 3);
+      if (out) out.innerHTML = `Avg <strong>${res.avgMs} ms</strong> (jitter ${res.jitterMs} ms) — <strong>${escapeHtml(res.rating)}</strong>`;
+      showToast(`VPS ping: ${res.avgMs} ms (${res.rating})`, res.avgMs < 260 ? 'ok' : 'warn');
+    } catch (err) {
+      if (out) out.textContent = `Test failed: ${err.message}`;
+      showToast(`Latency test failed: ${err.message}`, 'err');
+    }
+  });
+}
+if (window.RelayCastHealth && $('bitrateSparkline')) {
+  window.RelayCastHealth.drawBitrateSparkline($('bitrateSparkline'), bitrateHistory, currentProfile().videoBps / 1000);
+}
+if ($('quickAlertBtn')) {
+  const alertCycle = [
+    ['follow', 'New Follower!', 'Welcome to the live stream!'],
+    ['like', 'Stream Liked!', 'Thanks for the support!'],
+    ['sub', 'New Subscriber!', 'Thank you for subscribing!'],
+    ['donation', 'Super Chat!', 'Appreciate the awesome tip!'],
+  ];
+  let alertIdx = 0;
+  $('quickAlertBtn').addEventListener('click', () => {
+    const [type, title, sub] = alertCycle[alertIdx % alertCycle.length];
+    alertIdx++;
+    triggerViewerAlert(type, title, sub);
+  });
+}
+if ($('refreshVpsLogsBtn')) {
+  $('refreshVpsLogsBtn').addEventListener('click', async () => {
+    const box = $('vpsLogsList');
+    if (!appState.vps.connected) {
+      if (box) box.innerHTML = '<p class="muted small">Connect your VPS first to inspect relay logs.</p>';
+      return showToast('VPS not connected.', 'warn');
+    }
+    try {
+      const data = await vpsFetch('/api/logs');
+      const logs = Array.isArray(data.logs) ? data.logs : [];
+      if (!logs.length) { box.innerHTML = '<p class="muted small">No VPS relay events yet.</p>'; return; }
+      box.innerHTML = logs.map((l) => `
+        <div class="log-item ${escapeHtml(l.level || 'info')}">
+          <div><strong>[${escapeHtml(l.source || 'vps')}]</strong> ${escapeHtml(l.msg || '')}</div>
+          <span class="log-meta">${escapeHtml((l.ts || '').slice(11, 19))}</span>
+        </div>`).join('');
+      showToast(`Loaded ${logs.length} VPS log events.`, 'ok');
+    } catch (err) {
+      showToast(`Could not load VPS logs: ${err.message}`, 'err');
+    }
+  });
+}
+
+// IndexedDB Storage Meter & Zero-Dependency Media Bundle (.zip)
+async function refreshStorageMeter() {
+  if (!window.RelayCastStorage || !$('storageMeterLabel')) return;
+  try {
+    const entries = await listVideoEntries();
+    const rep = await window.RelayCastStorage.computeStorageReport(entries);
+    $('storageMeterLabel').textContent = `${rep.usedLabel} / ${rep.quotaLabel} (${rep.count} files)`;
+    if ($('storageMeterFill')) $('storageMeterFill').style.width = `${Math.max(rep.count ? 2 : 0, rep.pct)}%`;
+    if ($('storageMeterDetail')) {
+      const fmt = window.RelayCastStorage.formatBytes;
+      $('storageMeterDetail').innerHTML = `Videos: <strong>${fmt(rep.byKind.video)}</strong> • Photos/GIF: <strong>${fmt((rep.byKind.photo || 0) + (rep.byKind.gif || 0))}</strong> • Audio/SFX: <strong>${fmt((rep.byKind.audio || 0) + (rep.byKind.sfx || 0))}</strong> • Gifts: <strong>${fmt(rep.byKind.gift)}</strong>`;
+    }
+  } catch (_) {}
+}
+refreshStorageMeter();
+
+if ($('exportZipBundleBtn')) {
+  $('exportZipBundleBtn').addEventListener('click', async () => {
+    if (!window.RelayCastStorage) return showToast('Backup module missing.', 'err');
+    try {
+      showToast('Packing settings + local media into .zip bundle...', 'info');
+      const includeKeys = $('backupIncludeKeys')?.checked;
+      const backupObj = {
+        format: 'relaycast_full_backup', version: 3, exportedAt: new Date().toISOString(),
+        scenes: appState.scenes, activeSceneId: appState.activeSceneId, programSceneId: appState.programSceneId,
+        studioMode: appState.studioMode, layoutLocked: appState.layoutLocked,
+        lastView: appState.lastView, lastCategory: appState.lastCategory,
+        plugins: appState.plugins, themeId: appState.themeId, audio: appState.audio,
+        qualityMode: appState.qualityMode, streamMode: appState.streamMode,
+        showWidgetFrames: appState.showWidgetFrames, failover: appState.failover,
+        transitionStyle: appState.transitionStyle, autoRecordOnLive: appState.autoRecordOnLive,
+        slotMedia: appState.slotMedia, chatUrl: appState.chatUrl, stats: appState.stats,
+        fx: appState.fx, defaultLayoutOverrides: appState.defaultLayoutOverrides, customLayouts: appState.customLayouts,
+        destinations: includeKeys ? appState.destinations : appState.destinations.map(({ key, ...rest }) => ({ ...rest, key: '' })),
+      };
+      const entries = await listVideoEntries();
+      const files = [
+        { name: 'backup.json', data: new TextEncoder().encode(JSON.stringify(backupObj, null, 2)) },
+        { name: 'media_manifest.json', data: new TextEncoder().encode(JSON.stringify(entries, null, 2)) },
+      ];
+      for (const e of entries) {
+        const blob = await getVideoBlob(e.id);
+        if (!blob) continue;
+        const buf = new Uint8Array(await blob.arrayBuffer());
+        files.push({ name: `media/${e.id}`, data: buf });
+      }
+      const zipBlob = window.RelayCastStorage.buildZipBlob(files);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(zipBlob);
+      a.download = `relaycast-bundle-${new Date().toISOString().slice(0, 10)}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      setBackupMsg(`Exported .zip bundle (${entries.length} media files, ${window.RelayCastStorage.formatBytes(zipBlob.size)}).`);
+      showToast('Full Media Bundle (.zip) exported!', 'ok');
+    } catch (err) {
+      showToast(`ZIP export failed: ${err.message}`, 'err');
+    }
+  });
+}
+
+if ($('importZipBundleInput')) {
+  $('importZipBundleInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !window.RelayCastStorage) return;
+    try {
+      const files = window.RelayCastStorage.parseZipStore(await file.arrayBuffer());
+      const dec = new TextDecoder();
+      const bFile = files.find((f) => f.name === 'backup.json');
+      const mFile = files.find((f) => f.name === 'media_manifest.json');
+      if (!bFile) throw new Error('backup.json not found in ZIP bundle');
+      const manifest = mFile ? JSON.parse(dec.decode(mFile.data)) : [];
+      const db = await openMediaDb();
+      let restoredCount = 0;
+      for (const meta of manifest) {
+        const mf = files.find((f) => f.name === `media/${meta.id}`);
+        if (!mf) continue;
+        const blob = new Blob([mf.data], { type: meta.type || 'application/octet-stream' });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(MEDIA_STORE, 'readwrite');
+          tx.objectStore(MEDIA_STORE).put({ ...meta, blob });
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        restoredCount++;
+      }
+      importAnyBackupOrObs(JSON.parse(dec.decode(bFile.data)));
+      await renderVideoLibrary();
+      await refreshStorageMeter();
+      showToast(`Restored settings + ${restoredCount} media file(s) from .zip bundle!`, 'ok');
+    } catch (err) {
+      showToast(`ZIP import failed: ${err.message}`, 'err');
+    }
+  });
+}
+
+// Touch-Friendly Phone Remote Control Mode (?remote=1)
+function renderRemoteOverlay() {
+  const grid = $('remoteScenesGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  for (const sc of appState.scenes) {
+    const b = document.createElement('button');
+    b.className = `btn btn-lg ${sc.id === appState.activeSceneId ? 'btn-primary' : 'btn-ghost'}`;
+    b.textContent = sc.name;
+    b.addEventListener('click', () => {
+      appState.activeSceneId = sc.id;
+      saveState(); renderScenes(); renderSources(); renderRemoteOverlay();
+      showToast(`Switched to ${sc.name}`, 'info');
+    });
+    grid.appendChild(b);
+  }
+  if ($('remoteMicBtn')) $('remoteMicBtn').textContent = appState.audio.micMuted ? 'Mic: Muted' : (hasActiveMic() ? 'Mic: LIVE' : 'Mic: Off');
+  if ($('remoteCamBtn')) $('remoteCamBtn').textContent = media.camStream ? 'Cam: LIVE' : 'Cam: Off';
+  if ($('remoteBrbBtn')) $('remoteBrbBtn').textContent = manualFailoverActive || previewFailover ? 'BRB: ON' : 'BRB / Failover';
+  if ($('remoteStatusLine')) $('remoteStatusLine').textContent = `${live.active ? 'LIVE' : 'Standby'} • ${appState.vps.connected ? 'VPS Online' : 'VPS Offline'}`;
+}
+function openRemoteMode(on) {
+  const ov = $('remoteOverlay');
+  if (!ov) return;
+  ov.classList.toggle('hidden', !on);
+  if (on) renderRemoteOverlay();
+}
+if ($('openRemoteBtn')) $('openRemoteBtn').addEventListener('click', () => openRemoteMode(true));
+if ($('exitRemoteBtn')) $('exitRemoteBtn').addEventListener('click', () => openRemoteMode(false));
+if ($('remoteMicBtn')) $('remoteMicBtn').addEventListener('click', () => { $('hudMicChip')?.click(); setTimeout(renderRemoteOverlay, 120); });
+if ($('remoteCamBtn')) $('remoteCamBtn').addEventListener('click', () => { $('hudCamChip')?.click(); setTimeout(renderRemoteOverlay, 250); });
+if ($('remoteBrbBtn')) $('remoteBrbBtn').addEventListener('click', () => { $('manualFailoverBtn')?.click(); setTimeout(renderRemoteOverlay, 200); });
+if ($('remoteAlertBtn')) $('remoteAlertBtn').addEventListener('click', () => $('quickAlertBtn')?.click());
+if ($('remoteGoLiveBtn')) $('remoteGoLiveBtn').addEventListener('click', () => { if (live.active) stopLive(); else goLive(); setTimeout(renderRemoteOverlay, 400); });
+document.querySelectorAll('[data-remote-gift]').forEach((b) => b.addEventListener('click', () => triggerGiftBurst(b.dataset.remoteGift)));
+document.querySelectorAll('[data-remote-sfx]').forEach((b) => b.addEventListener('click', () => { if (typeof playSfx === 'function') playSfx(b.dataset.remoteSfx); }));
+if (new URLSearchParams(window.location.search).get('remote') === '1') {
+  openRemoteMode(true);
+}
+
+// Register PWA Service Worker (installable desktop/mobile web app, network-first updates)
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}

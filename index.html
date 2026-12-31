@@ -15,7 +15,7 @@
   <link rel="canonical" href="https://prekarshamaxx123.github.io/relaycast-multistream-studio/" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23fff'/%3E%3C/svg%3E" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=20261231aa" />
+  <link rel="stylesheet" href="style.css?v=20261231ab" />
 </head>
 <body>
   <!-- TOP NAVIGATION BAR -->
@@ -578,6 +578,23 @@
             <input type="number" id="failoverTimeoutInput" min="3" max="30" value="6" />
           </label>
           <button class="btn btn-xs btn-ghost full" id="previewFailoverBtn">Preview Failover Screen</button>
+          <button class="btn btn-xs btn-primary full" id="manualFailoverBtn" style="margin-top:4px;" title="Manually show failover/BRB screen to viewers while live">Send Live to BRB / Failover</button>
+          <label class="checkbox-row tiny" style="margin-top:4px;">
+            <input type="checkbox" id="failoverUseAudioCheck" checked />
+            <span>Keep failover video audio (if clip has sound)</span>
+          </label>
+          <label class="checkbox-row tiny" style="margin-top:2px;">
+            <input type="checkbox" id="autoRecordOnLiveCheck" />
+            <span>Auto-record local .webm backup on Go Live</span>
+          </label>
+
+          <div class="divider"></div>
+          <div class="pane-head" style="border:none;padding:0;">
+            <h3>Network Health</h3>
+            <button class="btn btn-xs btn-ghost" id="testLatencyBtn">Test</button>
+          </div>
+          <canvas id="bitrateSparkline" width="240" height="58" style="width:100%;height:58px;border-radius:8px;display:block;border:1px solid rgba(148,163,184,0.18);"></canvas>
+          <div class="muted tiny" id="latencyResultText" style="margin-top:4px;">Click Test to measure VPS latency &amp; low-internet safety.</div>
 
           <div class="divider"></div>
           <div class="pane-head" style="border:none;padding:0;">
@@ -665,10 +682,18 @@
             </button>
             <button class="btn btn-xs btn-ghost" id="localRecBtn" title="Record canvas + audio locally as .webm (no VPS needed)">Rec</button>
             <button class="btn btn-xs btn-ghost" id="snapshotBtn" title="Save 1280x720 PNG snapshot / thumbnail">Snap</button>
+            <button class="btn btn-xs btn-ghost" id="quickAlertBtn" title="Trigger a viewer Follow/Like/Sub/Donation popup alert">Alert</button>
+            <button class="btn btn-xs btn-ghost" id="openRemoteBtn" title="Open touch-friendly Phone Remote Control view">Remote</button>
           </div>
           <div class="control-group nowrap">
             <span class="mini-stat" id="qualityText">Auto (720p30)</span>
             <span class="mini-stat hidden" id="bitrateText">0 kbps</span>
+            <select id="transitionStyleSelect" class="select-xs" title="Scene Transition">
+              <option value="fade" selected>Fade</option>
+              <option value="cut">Cut</option>
+              <option value="slide">Slide</option>
+              <option value="zoom">Zoom</option>
+            </select>
             <select id="streamModeSelect" class="select-xs" title="Stream Mode">
               <option value="browser" selected>Web</option>
               <option value="obs">OBS</option>
@@ -756,6 +781,16 @@
               Import Plugins Only
               <input type="file" id="importPluginsOnlyInput" accept="application/json,.json" hidden />
             </label>
+            <button class="btn btn-primary" id="exportZipBundleBtn" title="Includes settings JSON + ALL uploaded videos, photos, GIFs, music, SFX &amp; gifts">Export Media Bundle (.zip)</button>
+            <label class="btn btn-ghost file-btn" title="Restore settings + ALL media files from a .zip bundle">
+              Import Bundle (.zip)
+              <input type="file" id="importZipBundleInput" accept=".zip,application/zip" hidden />
+            </label>
+          </div>
+          <div class="hint-card tiny" id="storageMeterBox" style="margin-top:10px;">
+            <div class="row-gap space-between"><strong>Browser Media Storage</strong><span id="storageMeterLabel">Calculating...</span></div>
+            <div style="height:6px;background:rgba(148,163,184,0.2);border-radius:99px;overflow:hidden;margin:6px 0;"><div id="storageMeterFill" style="height:100%;width:0%;background:#6366f1;transition:width .25s;"></div></div>
+            <div class="muted" id="storageMeterDetail">JSON backups save settings only. Use <strong>.zip Bundle</strong> to include uploaded videos/photos/SFX.</div>
           </div>
           <div class="divider"></div>
           <div class="row-gap wrap space-between">
@@ -913,6 +948,17 @@ ALLOWED_ORIGINS=https://prekarshamaxx123.github.io bash install.sh</pre>
       </div>
 
       <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Live VPS Logs</h3>
+            <p class="muted small">Last 80 sanitized FFmpeg &amp; relay events from your VPS (stream keys are always masked).</p>
+          </div>
+          <button class="btn btn-sm btn-ghost" id="refreshVpsLogsBtn">Refresh VPS Logs</button>
+        </div>
+        <div class="dest-list" id="vpsLogsList"><p class="muted small">Connect VPS and click Refresh to inspect relay logs.</p></div>
+      </div>
+
+      <div class="card">
         <h3>Stream History</h3>
         <p class="muted small">Recorded locally in your browser.</p>
         <div class="dest-list" id="streamHistoryList"></div>
@@ -920,9 +966,42 @@ ALLOWED_ORIGINS=https://prekarshamaxx123.github.io bash install.sh</pre>
     </div>
   </section>
 
+  <!-- TOUCH-FRIENDLY PHONE REMOTE CONTROL OVERLAY (?remote=1) -->
+  <div id="remoteOverlay" class="remote-overlay hidden">
+    <div class="remote-shell">
+      <div class="row-gap space-between" style="margin-bottom:12px;">
+        <div>
+          <h2 style="margin:0;font-size:1.1rem;">RelayCast Remote</h2>
+          <span class="muted tiny" id="remoteStatusLine">Ready • Offline</span>
+        </div>
+        <button class="btn btn-sm btn-ghost" id="exitRemoteBtn">Full Studio</button>
+      </div>
+      <div class="remote-grid" style="margin-bottom:12px;">
+        <button class="btn btn-lg btn-ghost" id="remoteMicBtn">Mic: Off</button>
+        <button class="btn btn-lg btn-ghost" id="remoteCamBtn">Cam: Off</button>
+        <button class="btn btn-lg btn-ghost" id="remoteBrbBtn">BRB / Failover</button>
+        <button class="btn btn-lg btn-ghost" id="remoteAlertBtn">Show Alert</button>
+      </div>
+      <h4 class="muted tiny" style="margin:8px 0 6px;">SCENES</h4>
+      <div class="remote-grid" id="remoteScenesGrid"></div>
+      <h4 class="muted tiny" style="margin:12px 0 6px;">QUICK FX &amp; SFX</h4>
+      <div class="remote-grid">
+        <button class="btn btn-sm btn-primary" data-remote-gift="hearts">Hearts Burst</button>
+        <button class="btn btn-sm btn-primary" data-remote-gift="fireworks">Fireworks</button>
+        <button class="btn btn-sm btn-ghost" data-remote-sfx="applause">Applause</button>
+        <button class="btn btn-sm btn-ghost" data-remote-sfx="ding">Alert Ding</button>
+      </div>
+      <div class="row-gap" style="margin-top:14px;">
+        <button class="btn btn-sm btn-primary full" id="remoteGoLiveBtn">Go Live / Stop</button>
+      </div>
+    </div>
+  </div>
+
   <div id="mediaSink" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=20261231aa"></script>
+  <script src="js/storage-backup.js?v=20261231ab"></script>
+  <script src="js/health-remote.js?v=20261231ab"></script>
+  <script src="app.js?v=20261231ab"></script>
 </body>
 </html>

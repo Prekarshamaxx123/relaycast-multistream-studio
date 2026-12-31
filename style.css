@@ -1053,3 +1053,46 @@ input:focus, select:focus { border-color: var(--accent); }
 .log-item.warn { border-left-color: var(--warn); }
 .log-item.info { border-left-color: var(--accent); }
 .log-meta { font-size: 0.7rem; color: var(--muted); white-space: nowrap; }
+
+/* Per-platform live restart/toggle buttons inside Studio Outputs */
+.live-target-actions { display: flex; gap: 4px; margin-top: 4px; }
+.live-target-actions .btn-xs { padding: 2px 7px; font-size: 0.66rem; }
+
+/* Touch-friendly Phone Remote Control Overlay (?remote=1) */
+.remote-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: radial-gradient(circle at top, #151c33, #070b14 70%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+.remote-overlay.hidden { display: none; }
+.remote-shell {
+  width: 100%;
+  max-width: 480px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 16px;
+  padding: 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+.remote-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.remote-grid .btn-lg {
+  padding: 16px 12px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  border-radius: 12px;
+}
+.stage-controls { gap: 3px; flex-wrap: nowrap; overflow-x: auto; }
+.stage-controls .btn-xs { padding: 3px 6px; font-size: 0.69rem; }
+.stage-controls .select-xs { padding: 3px 4px; font-size: 0.69rem; }
+.stage-controls .mini-stat { font-size: 0.68rem; }
+#manualFailoverBtn.active-brb { background: #ef4444; border-color: #ef4444; color: #fff; }
