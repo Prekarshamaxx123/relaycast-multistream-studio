@@ -156,6 +156,10 @@ function createDefaultState() {
     qualityMode: 'auto',
     streamMode: 'browser',
     showWidgetFrames: true,
+    layoutLocked: false,
+    failover: { mode: 'animated', text: 'Reconnecting... Please wait', timeoutSec: 6 },
+    stats: { totalLiveSec: 0, lastSessionSec: 0, history: [] },
+    logs: [],
   };
 }
 
@@ -165,10 +169,19 @@ function loadState() {
     if (!raw) return createDefaultState();
     const parsed = JSON.parse(raw);
     const def = createDefaultState();
-    const merged = { ...def, ...parsed, vps: { ...def.vps, ...(parsed.vps || {}) }, audio: { ...def.audio, ...(parsed.audio || {}) } };
+    const merged = {
+      ...def,
+      ...parsed,
+      vps: { ...def.vps, ...(parsed.vps || {}) },
+      audio: { ...def.audio, ...(parsed.audio || {}) },
+      failover: { ...def.failover, ...(parsed.failover || {}) },
+      stats: { ...def.stats, ...(parsed.stats || {}) },
+    };
     if (!Array.isArray(merged.scenes) || !merged.scenes.length) merged.scenes = createDefaultScenes();
     if (!merged.scenes.some((s) => s.id === merged.activeSceneId)) merged.activeSceneId = merged.scenes[0].id;
     if (!Array.isArray(merged.plugins)) merged.plugins = [];
+    if (!Array.isArray(merged.logs)) merged.logs = [];
+    if (!Array.isArray(merged.stats.history)) merged.stats.history = [];
     return merged;
   } catch (_) {
     return createDefaultState();
@@ -178,6 +191,8 @@ function loadState() {
 let appState = loadState();
 let selectedSourceId = null;
 let tickerOffset = 0;
+let previewFailover = false;
+let currentFailoverCount = 0;
 
 function saveState() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appState)); } catch (_) {}
@@ -310,6 +325,83 @@ async function copyToClipboard(text, label = 'Copied') {
   }
 }
 
+function formatHms(totalSec) {
+  const s = Math.max(0, Math.floor(totalSec || 0));
+  const h = String(Math.floor(s / 3600)).padStart(2, '0');
+  const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const sec = String(s % 60).padStart(2, '0');
+  return `${h}:${m}:${sec}`;
+}
+
+function logEvent(level, category, message) {
+  appState.logs.unshift({
+    id: uid('log'),
+    time: new Date().toLocaleTimeString(),
+    level, // 'error' | 'warn' | 'info'
+    category,
+    message: String(message).slice(0, 300),
+  });
+  if (appState.logs.length > 100) appState.logs.length = 100;
+  saveState();
+  renderLogs();
+}
+
+function renderLogs() {
+  const badge = $('errorBadgeCount');
+  const errCount = appState.logs.filter((l) => l.level === 'error' || l.level === 'warn').length;
+  if (badge) {
+    badge.textContent = String(errCount);
+    badge.classList.toggle('hidden', errCount === 0);
+  }
+  const list = $('errorsList');
+  if (list) {
+    list.innerHTML = '';
+    if (!appState.logs.length) {
+      list.innerHTML = '<p class="muted small">No errors or warnings recorded.</p>';
+    } else {
+      for (const l of appState.logs) {
+        const el = document.createElement('div');
+        el.className = `log-item ${l.level}`;
+        el.innerHTML = `
+          <div><strong>[${escapeHtml(l.category)}]</strong> ${escapeHtml(l.message)}</div>
+          <span class="log-meta">${escapeHtml(l.time)}</span>
+        `;
+        list.appendChild(el);
+      }
+    }
+  }
+  const hist = $('streamHistoryList');
+  if (hist) {
+    hist.innerHTML = '';
+    if (!appState.stats.history.length) {
+      hist.innerHTML = '<p class="muted small">No completed streams yet.</p>';
+    } else {
+      for (const h of appState.stats.history) {
+        const el = document.createElement('div');
+        el.className = 'dest-item';
+        el.innerHTML = `<div><div class="dest-name">${escapeHtml(h.date)}</div><div class="dest-sub">${escapeHtml(h.mode)} • ${h.targets} platform(s) • ${h.failovers || 0} failover(s)</div></div><strong>${formatHms(h.durationSec)}</strong>`;
+        hist.appendChild(el);
+      }
+    }
+  }
+}
+
+function renderStats() {
+  const curSec = live.active ? Math.floor((Date.now() - live.startedAt) / 1000) : 0;
+  if ($('statSessionTime')) $('statSessionTime').textContent = formatHms(curSec);
+  if ($('statTotalTime')) $('statTotalTime').textContent = formatHms((appState.stats.totalLiveSec || 0) + curSec);
+  if ($('statFailovers')) $('statFailovers').textContent = String(currentFailoverCount);
+  if ($('statLastSession')) $('statLastSession').textContent = appState.stats.lastSessionSec ? formatHms(appState.stats.lastSessionSec) : '--';
+}
+
+function updateLayoutLockUi() {
+  const btn = $('toggleLayoutLockBtn');
+  const lbl = $('layoutLockLabel');
+  if (!btn || !lbl) return;
+  btn.classList.toggle('locked', !!appState.layoutLocked);
+  lbl.textContent = appState.layoutLocked ? 'Layout Locked' : 'Lock Layout';
+}
+
 // Navigation (Home, Studio, Plugins & Backup, Platforms, VPS)
 function openView(tab) {
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
@@ -415,6 +507,7 @@ function renderThemesAndPresets() {
     card.className = 'preset-card';
     card.innerHTML = `<div class="layout-thumb">${lp.thumb}</div><span>${escapeHtml(lp.name)}</span>`;
     card.addEventListener('click', () => {
+      if (appState.layoutLocked) return showToast('Layout is locked. Unlock it first.', 'warn');
       const sc = activeScene();
       if (!sc) return;
       let cam = sc.sources.find((s) => s.type === 'camera');
@@ -641,8 +734,12 @@ function renderStage() {
   ctx.fillStyle = '#070a10';
   ctx.fillRect(0, 0, BASE_W, BASE_H);
   tickerOffset += 1.4;
-  const sc = activeScene();
-  if (sc) for (const s of sc.sources) renderSource(s, live.active);
+  if (previewFailover) {
+    renderFailoverPreview();
+  } else {
+    const sc = activeScene();
+    if (sc) for (const s of sc.sources) renderSource(s, live.active);
+  }
   if (live.active) {
     ctx.fillStyle = '#ef4444';
     ctx.fillRect(BASE_W - 108, 20, 86, 30);
@@ -650,18 +747,49 @@ function renderStage() {
     ctx.font = '700 15px Inter, system-ui, sans-serif';
     ctx.fillText('LIVE', BASE_W - 82, 40);
   }
-  if (!live.active) {
+  if (!live.active && !previewFailover) {
     const sel = selectedSource();
     if (sel && sel.visible) {
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = appState.layoutLocked ? '#f59e0b' : '#38bdf8';
       ctx.lineWidth = 2.5;
       ctx.strokeRect(sel.x, sel.y, sel.w, sel.h);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(sel.x + sel.w - 14, sel.y + sel.h - 14, 14, 14);
+      if (!appState.layoutLocked) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(sel.x + sel.w - 14, sel.y + sel.h - 14, 14, 14);
+      }
     }
   }
   ctx.restore();
   requestAnimationFrame(renderStage);
+}
+
+function renderFailoverPreview() {
+  const mode = appState.failover.mode || 'animated';
+  const text = appState.failover.text || 'Reconnecting... Please wait';
+  if (mode === 'black') {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+  } else if (mode === 'bars') {
+    const colors = ['#cbd5e1', '#eab308', '#06b6d4', '#22c55e', '#d946ef', '#ef4444', '#2563eb'];
+    const bw = BASE_W / colors.length;
+    colors.forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(i * bw, 0, bw + 1, BASE_H); });
+  } else {
+    ctx.fillStyle = mode === 'slate' ? '#0f172a' : '#0b1020';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 46px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(text, BASE_W / 2, BASE_H / 2 + 10);
+    ctx.font = '500 20px Inter, system-ui, sans-serif';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('FAILOVER PREVIEW — Stream stays live while reconnecting', BASE_W / 2, BASE_H / 2 + 54);
+    ctx.textAlign = 'left';
+    if (mode === 'animated') {
+      const barW = (tickerOffset * 6) % BASE_W;
+      ctx.fillStyle = '#6366f1';
+      ctx.fillRect(0, BASE_H - 12, barW, 12);
+    }
+  }
 }
 requestAnimationFrame(renderStage);
 
@@ -672,7 +800,10 @@ function canvasCoords(ev) {
   return { x: ((ev.clientX - r.left) / r.width) * BASE_W, y: ((ev.clientY - r.top) / r.height) * BASE_H };
 }
 canvas.addEventListener('pointerdown', (ev) => {
-  if (live.active) return;
+  if (live.active || appState.layoutLocked || previewFailover) {
+    if (appState.layoutLocked) showToast('Layout is locked. Click "Layout Locked" to unlock.', 'warn');
+    return;
+  }
   const pt = canvasCoords(ev);
   const sc = activeScene();
   if (!sc) return;
@@ -945,6 +1076,21 @@ $('toggleWidgetPreviewBtn').addEventListener('click', () => {
   $('toggleWidgetPreviewBtn').textContent = `Widgets: ${appState.showWidgetFrames ? 'On' : 'Off'}`;
   saveState();
 });
+$('toggleLayoutLockBtn').addEventListener('click', () => {
+  appState.layoutLocked = !appState.layoutLocked;
+  saveState();
+  updateLayoutLockUi();
+  showToast(appState.layoutLocked ? 'Layout locked!' : 'Layout unlocked.', appState.layoutLocked ? 'warn' : 'info');
+});
+$('failoverModeSelect').addEventListener('change', (e) => { appState.failover.mode = e.target.value; saveState(); });
+$('failoverTextInput').addEventListener('input', (e) => { appState.failover.text = e.target.value.slice(0, 48); saveState(); });
+$('failoverTimeoutInput').addEventListener('change', (e) => { appState.failover.timeoutSec = Math.max(3, Math.min(30, Number(e.target.value) || 6)); e.target.value = appState.failover.timeoutSec; saveState(); });
+$('previewFailoverBtn').addEventListener('click', () => {
+  previewFailover = !previewFailover;
+  $('previewFailoverBtn').textContent = previewFailover ? 'Exit Failover Preview' : 'Preview Failover Screen';
+});
+$('clearErrorsBtn').addEventListener('click', () => { appState.logs = []; saveState(); renderLogs(); showToast('Log cleared.', 'info'); });
+$('exportErrorsBtn').addEventListener('click', () => { downloadJson(appState.logs, 'relaycast-errors-log.json'); showToast('Error log exported.', 'ok'); });
 
 // Inspector
 function syncInspectorCoords(s) {
@@ -1151,7 +1297,16 @@ async function toggleScreen() {
 $('toggleCamBtn').addEventListener('click', toggleCamera);
 $('toggleScreenBtn').addEventListener('click', toggleScreen);
 $('streamModeSelect').addEventListener('change', (e) => { appState.streamMode = e.target.value; saveState(); });
-$('qualityModeSelect').addEventListener('change', (e) => { appState.qualityMode = e.target.value; saveState(); applyQualityLabel(); });
+$('qualityModeSelect').addEventListener('change', (e) => {
+  appState.qualityMode = e.target.value;
+  saveState();
+  applyQualityLabel();
+  if (live.active && appState.streamMode === 'browser' && live.ws && live.ws.readyState === WebSocket.OPEN) {
+    startRecorderOnWs(pickMimeType().mime);
+    showToast(`Stream quality switched to ${currentProfile().label}`, 'ok');
+    logEvent('info', 'Quality', `Switched live quality to ${appState.qualityMode} (${currentProfile().label})`);
+  }
+});
 
 // Plugins & Browser Widgets CRUD
 function renderPlugins() {
@@ -1228,16 +1383,32 @@ function exportFullBackup() {
 }
 function exportObsCollection() {
   const sources = [];
-  for (const plg of appState.plugins) if (plg.url) sources.push({ id: 'browser_source', name: plg.name, settings: { url: plg.url, width: plg.w || 480, height: plg.h || 270, css: plg.css || '' } });
+  let skippedCount = 0;
+  for (const plg of appState.plugins) {
+    if (!plg.url) {
+      skippedCount++;
+      logEvent('warn', 'OBS Export', `Plugin "${plg.name}" skipped (no URL — OBS plugin configs must be installed manually in OBS).`);
+      continue;
+    }
+    sources.push({ id: 'browser_source', name: plg.name, settings: { url: plg.url, width: plg.w || 480, height: plg.h || 270, css: plg.css || '' } });
+  }
   for (const sc of appState.scenes) {
     sources.push({ id: 'scene', name: sc.name, settings: { items: sc.sources.map((s) => ({ name: s.name, visible: !!s.visible, locked: !!s.locked, pos: { x: s.x, y: s.y }, bounds: { x: s.w, y: s.h }, rot: s.rotation || 0 })) } });
     for (const s of sc.sources) {
       if (s.type === 'text') sources.push({ id: 'text_ft2_source_v2', name: s.name, settings: { text: s.props?.text || '' } });
       else if (s.type === 'widget' && s.props?.url) sources.push({ id: 'browser_source', name: s.name, settings: { url: s.props.url, width: s.w, height: s.h, css: s.props.css || '' } });
+      else if (s.type === 'image' && (s.props?.src || '').startsWith('data:')) {
+        skippedCount++;
+        logEvent('warn', 'OBS Export', `Image "${s.name}" in "${sc.name}" is embedded locally (data URL) — re-select the image file inside desktop OBS.`);
+      } else if (s.type === 'lowerthird') {
+        skippedCount++;
+        logEvent('warn', 'OBS Export', `Lower-Third "${s.name}" in "${sc.name}" should be added in OBS using the RelayCast widget.html Browser Source URL.`);
+      }
     }
   }
   downloadJson({ name: 'RelayCast Export', current_scene: activeScene()?.name || 'Main Live', scene_order: appState.scenes.map((sc) => ({ name: sc.name })), sources }, 'relaycast-obs-scene-collection.json');
-  setBackupMsg('Exported OBS Scene Collection JSON.'); showToast('OBS Scene Collection exported!', 'ok');
+  const msg = skippedCount ? `Exported OBS collection (${skippedCount} note(s) logged in Errors tab).` : 'Exported OBS Scene Collection JSON.';
+  setBackupMsg(msg); showToast(msg, skippedCount ? 'warn' : 'ok');
 }
 function importAnyBackupOrObs(data) {
   const merge = $('importMergeMode').checked;
@@ -1302,7 +1473,10 @@ function importAnyBackupOrObs(data) {
 }
 async function handleFileImport(input) {
   const f = input.files[0]; input.value = ''; if (!f) return;
-  try { importAnyBackupOrObs(JSON.parse(await f.text())); } catch (err) { showToast(`Import failed: ${err.message}`, 'err'); }
+  try { importAnyBackupOrObs(JSON.parse(await f.text())); } catch (err) {
+    logEvent('error', 'Import', `${f.name}: ${err.message}`);
+    showToast(`Import failed: ${err.message}`, 'err');
+  }
 }
 
 $('topExportBtn').addEventListener('click', exportFullBackup);
@@ -1454,26 +1628,57 @@ function updateGoLiveButton() {
   btn.disabled = !appState.vps.connected || n === 0 || live.active;
   btn.title = !appState.vps.connected ? 'Connect your VPS first' : n === 0 ? 'Add at least 1 platform' : 'Start live stream';
 }
+async function connectBrowserIngestWs(chosenMime) {
+  const { ticket } = await vpsFetch('/api/ws-ticket', { method: 'POST' });
+  const ws = new WebSocket(`${normalizeVpsUrl(appState.vps.url).replace(/^http/i, 'ws')}/ws/ingest?ticket=${encodeURIComponent(ticket)}`);
+  live.ws = ws;
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('WebSocket failed')); });
+  ws.onclose = () => {
+    if (!live.active || appState.streamMode !== 'browser') return;
+    logEvent('warn', 'Signal Loss', 'Connection dropped! VPS failover screen active — auto-reconnecting...');
+    showToast('Signal lost — reconnecting (stream kept alive on VPS)...', 'warn');
+    setTimeout(async () => {
+      if (!live.active || appState.streamMode !== 'browser') return;
+      try {
+        await connectBrowserIngestWs(chosenMime);
+        logEvent('info', 'Reconnect', 'Browser feed reconnected to VPS!');
+        showToast('Reconnected to live stream!', 'ok');
+      } catch (err) {
+        logEvent('error', 'Reconnect', `Retry failed: ${err.message}`);
+      }
+    }, 3000);
+  };
+  startRecorderOnWs(chosenMime);
+}
+
 async function goLive() {
   const targets = appState.destinations.filter((d) => d.enabled).map((d) => ({ id: d.id, name: d.name, url: fullRtmpUrl(d) }));
   if (!targets.length) return showToast('Enable at least one platform first.', 'warn');
   const mode = appState.streamMode, chosen = pickMimeType();
+  currentFailoverCount = 0;
   try {
-    await vpsFetch('/api/stream/start', { method: 'POST', body: JSON.stringify({ mode, codecHint: mode === 'obs' ? 'h264' : chosen.codec, targets }) });
+    await vpsFetch('/api/stream/start', {
+      method: 'POST',
+      body: JSON.stringify({
+        mode,
+        codecHint: mode === 'obs' ? 'h264' : chosen.codec,
+        targets,
+        failover: appState.failover,
+      }),
+    });
     if (mode === 'browser') {
-      const { ticket } = await vpsFetch('/api/ws-ticket', { method: 'POST' });
-      const ws = new WebSocket(`${normalizeVpsUrl(appState.vps.url).replace(/^http/i, 'ws')}/ws/ingest?ticket=${encodeURIComponent(ticket)}`);
-      live.ws = ws;
-      await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('WebSocket failed')); });
-      live.profileIdx = 3; applyQualityLabel(); startRecorderOnWs(chosen.mime);
+      live.profileIdx = 3; applyQualityLabel();
+      await connectBrowserIngestWs(chosen.mime);
     }
     live.active = true; live.startedAt = Date.now(); live.bytesSentWindow = 0; live.lastSendSample = Date.now();
     $('goLiveBtn').classList.add('hidden'); $('stopLiveBtn').classList.remove('hidden'); $('liveTimerPill').classList.remove('hidden');
     $('stageBadge').textContent = mode === 'obs' ? 'OBS LIVE' : 'LIVE'; $('stageBadge').classList.add('live');
+    logEvent('info', 'Stream', `Started live (${mode}) to ${targets.length} platform(s). Failover: ${appState.failover.mode}.`);
     openView('studio'); pushWidgetUpdate(); showToast('You are LIVE!', 'ok');
     live.clockTimer = setInterval(() => {
       const s = Math.floor((Date.now() - live.startedAt) / 1000);
       $('liveTimerText').textContent = `LIVE ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      renderStats();
       const dt = (Date.now() - live.lastSendSample) / 1000;
       if (dt >= 2 && mode === 'browser') { live.measuredKbps = Math.round((live.bytesSentWindow * 8) / 1000 / dt); $('bitrateText').textContent = `${live.measuredKbps} kbps`; live.bytesSentWindow = 0; live.lastSendSample = Date.now(); }
     }, 1000);
@@ -1481,13 +1686,37 @@ async function goLive() {
       try {
         const st = await vpsFetch('/api/status');
         if (mode === 'obs') $('bitrateText').textContent = `${st.bitrateKbpsIn || 0} kbps`;
+        if (st.failover) {
+          currentFailoverCount = st.failover.count || 0;
+          if (st.failover.active) $('stageBadge').textContent = 'FAILOVER ACTIVE';
+          else $('stageBadge').textContent = mode === 'obs' ? 'OBS LIVE' : 'LIVE';
+        }
         live.targetStatuses.clear(); for (const t of st.targets || []) live.targetStatuses.set(t.id, t.status);
-        renderDestinations();
+        renderDestinations(); renderStats();
       } catch (_) {}
     }, 2500);
-  } catch (err) { showToast(`Go Live failed: ${err.message}`, 'err'); await stopLive(); }
+  } catch (err) {
+    logEvent('error', 'Go Live', err.message);
+    showToast(`Go Live failed: ${err.message}`, 'err');
+    await stopLive();
+  }
 }
 async function stopLive() {
+  const dur = live.active && live.startedAt ? Math.floor((Date.now() - live.startedAt) / 1000) : 0;
+  if (dur > 0) {
+    appState.stats.totalLiveSec = (appState.stats.totalLiveSec || 0) + dur;
+    appState.stats.lastSessionSec = dur;
+    appState.stats.history.unshift({
+      date: new Date().toLocaleString(),
+      mode: appState.streamMode,
+      targets: appState.destinations.filter((d) => d.enabled).length,
+      failovers: currentFailoverCount,
+      durationSec: dur,
+    });
+    if (appState.stats.history.length > 20) appState.stats.history.length = 20;
+    logEvent('info', 'Stream', `Ended live stream (${formatHms(dur)}).`);
+    saveState();
+  }
   live.active = false; clearInterval(live.clockTimer); clearInterval(live.statusTimer);
   if (live.recorder) { try { live.recorder.stop(); } catch (_) {} live.recorder = null; }
   if (live.ws) { try { live.ws.close(); } catch (_) {} live.ws = null; }
@@ -1496,7 +1725,7 @@ async function stopLive() {
   $('goLiveBtn').classList.remove('hidden'); $('stopLiveBtn').classList.add('hidden'); $('liveTimerPill').classList.add('hidden');
   $('stageBadge').textContent = 'PREVIEW'; $('stageBadge').classList.remove('live'); $('bitrateText').textContent = '0 kbps';
   canvas.width = BASE_W; canvas.height = BASE_H;
-  renderDestinations(); updateGoLiveButton(); pushWidgetUpdate();
+  renderDestinations(); updateGoLiveButton(); pushWidgetUpdate(); renderStats(); renderLogs();
 }
 $('goLiveBtn').addEventListener('click', goLive);
 $('stopLiveBtn').addEventListener('click', stopLive);
@@ -1520,6 +1749,12 @@ function refreshAllUi() {
   renderDestinations();
   updateWidgetUrlField();
   updateHomeProgress();
+  updateLayoutLockUi();
+  $('failoverModeSelect').value = appState.failover.mode || 'animated';
+  $('failoverTextInput').value = appState.failover.text || 'Reconnecting... Please wait';
+  $('failoverTimeoutInput').value = appState.failover.timeoutSec || 6;
+  renderStats();
+  renderLogs();
 }
 refreshAllUi();
 
