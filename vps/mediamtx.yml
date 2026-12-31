@@ -1,0 +1,18 @@
+# MediaMTX configuration for RelayCast (Hardened OBS RTMP ingest)
+logLevel: warn
+rtmp: yes
+rtmpAddress: :1935
+hls: no
+webrtc: no
+srt: no
+api: no
+metrics: no
+pprof: no
+
+# Authenticate every publish/read request via loopback-only RelayCast webhook
+authMethod: http
+authHTTPAddress: http://127.0.0.1:8090/internal/mediamtx-auth
+
+paths:
+  "~^live/[a-f0-9]+$":
+    source: publisher

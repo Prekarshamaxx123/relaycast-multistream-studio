@@ -1,0 +1,928 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * RelayCast VPS Control & Multistream Relay Server (Hardened)
+ * Zero external npm dependencies (uses only Node.js built-in modules).
+ * Works on both ARM64 (Oracle Ampere A1) and AMD64 (Oracle Micro x86_64).
+ */
+
+const http = require('http');
+const crypto = require('crypto');
+const dns = require('dns').promises;
+const net = require('net');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const { spawn, execSync } = require('child_process');
+
+const PORT = parseInt(process.env.PORT || '8090', 10);
+const BIND_HOST = process.env.BIND_HOST || '127.0.0.1';
+const RTMP_INGEST_PORT = parseInt(process.env.RTMP_INGEST_PORT || '1935', 10);
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '.data');
+const TOKEN_FILE = path.join(DATA_DIR, 'pairing.json');
+const MEDIAMTX_RTMP = process.env.MEDIAMTX_RTMP || `rtmp://127.0.0.1:${RTMP_INGEST_PORT}/live`;
+const MAX_TARGETS = 8;
+const AUTH_MAX_FAILS = 5;
+const AUTH_LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
+const WS_TICKET_TTL_MS = 60 * 1000; // 60 seconds
+
+// Optional comma-separated allowlist, e.g. ALLOWED_ORIGINS=https://user.github.io
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+}
+
+// High-entropy pairing code (60 bits) & OBS stream key (128 bits)
+function generatePairingCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const seg = (len) =>
+    Array.from(crypto.randomBytes(len), (b) => chars[b % chars.length]).join('');
+  return `RC-${seg(4)}-${seg(4)}-${seg(4)}`;
+}
+
+function loadOrCreatePairing() {
+  if (process.env.PAIRING_CODE) {
+    return {
+      code: process.env.PAIRING_CODE.trim().toUpperCase(),
+      obsKey: process.env.OBS_KEY || crypto.randomBytes(16).toString('hex'),
+    };
+  }
+  try {
+    if (fs.existsSync(TOKEN_FILE)) {
+      const saved = JSON.parse(fs.readFileSync(TOKEN_FILE, 'utf8'));
+      if (saved.code && saved.obsKey) return saved;
+    }
+  } catch (_) {}
+  const fresh = {
+    code: generatePairingCode(),
+    obsKey: crypto.randomBytes(16).toString('hex'),
+  };
+  fs.writeFileSync(TOKEN_FILE, JSON.stringify(fresh, null, 2), { mode: 0o600 });
+  return fresh;
+}
+
+const PAIRING = loadOrCreatePairing();
+
+function timingSafeEquals(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  if (ab.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ab, bb);
+}
+
+// Per-IP brute-force protection
+const authAttempts = new Map(); // ip -> { count, lockedUntil, lastSeen }
+function getClientIp(req) {
+  const fwd = req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function isIpLocked(ip) {
+  const rec = authAttempts.get(ip);
+  if (!rec) return false;
+  if (rec.lockedUntil && Date.now() < rec.lockedUntil) return true;
+  if (rec.lockedUntil && Date.now() >= rec.lockedUntil) {
+    authAttempts.delete(ip);
+    return false;
+  }
+  return false;
+}
+
+function recordAuthFailure(ip) {
+  const now = Date.now();
+  const rec = authAttempts.get(ip) || { count: 0, lockedUntil: 0, lastSeen: now };
+  rec.count += 1;
+  rec.lastSeen = now;
+  if (rec.count >= AUTH_MAX_FAILS) {
+    rec.lockedUntil = now + AUTH_LOCKOUT_MS;
+  }
+  authAttempts.set(ip, rec);
+}
+
+function clearAuthFailures(ip) {
+  authAttempts.delete(ip);
+}
+
+// Periodic cleanup of stale rate-limit records and expired WS tickets
+const wsTickets = new Map(); // ticket -> expiresAt
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, rec] of authAttempts.entries()) {
+    if (now - rec.lastSeen > AUTH_LOCKOUT_MS * 2) authAttempts.delete(ip);
+  }
+  for (const [ticket, exp] of wsTickets.entries()) {
+    if (now > exp) wsTickets.delete(ticket);
+  }
+}, 60 * 1000).unref();
+
+// Check ffmpeg availability
+function checkBinary(name) {
+  try {
+    const out = execSync(`${name} -version`, { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .split('\n')[0];
+    return { available: true, version: out.trim() };
+  } catch (_) {
+    return { available: false, version: null };
+  }
+}
+
+const FFMPEG_INFO = checkBinary('ffmpeg');
+
+// Live session state (in-memory only — stream keys are NEVER written to disk or logged)
+const state = {
+  startedAt: Date.now(),
+  mode: null, // 'browser' | 'obs' | null
+  active: false,
+  streamStartedAt: null,
+  bytesIn: 0,
+  bitrateKbpsIn: 0,
+  lastByteSample: { time: Date.now(), bytes: 0 },
+  videoCodecHint: 'h264',
+  ingestFfmpeg: null,
+  targets: new Map(),
+  activeWs: null, // Allow only 1 active browser publisher socket
+};
+
+// SSRF & FFmpeg tee-injection protection
+function isPrivateOrReservedIp(ip) {
+  if (!ip) return true;
+  if (net.isIPv4(ip)) {
+    const parts = ip.split('.').map(Number);
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true; // link-local / cloud metadata (IMDS)
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+  if (net.isIPv6(ip)) {
+    const lower = ip.toLowerCase();
+    if (lower === '::1' || lower === '::') return true;
+    if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // ULA
+    if (lower.startsWith('fe80:')) return true; // link-local
+    if (lower.startsWith('::ffff:')) {
+      return isPrivateOrReservedIp(lower.slice(7));
+    }
+    return false;
+  }
+  return true;
+}
+
+async function sanitizeAndVerifyTargetUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 512) return null;
+  if (trimmed.startsWith('-')) return null;
+  // Block FFmpeg tee/option injection chars, control chars, whitespace, quotes, backslashes
+  if (/[\s|[\]\\"'`;<>\x00-\x1f\x7f]/.test(trimmed)) return null;
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_) {
+    return null;
+  }
+  if (parsed.protocol !== 'rtmp:' && parsed.protocol !== 'rtmps:') return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    return null;
+  }
+
+  // Literal IP check
+  if (net.isIP(host)) {
+    if (isPrivateOrReservedIp(host)) return null;
+    return trimmed;
+  }
+
+  // DNS lookup check against SSRF to internal IPs / cloud metadata
+  try {
+    const records = await dns.lookup(host, { all: true, verbatim: true });
+    if (!records.length) return null;
+    for (const r of records) {
+      if (isPrivateOrReservedIp(r.address)) return null;
+    }
+  } catch (_) {
+    return null;
+  }
+  return trimmed;
+}
+
+function maskUrl(url) {
+  try {
+    const idx = url.lastIndexOf('/');
+    if (idx === -1) return '***';
+    return `${url.slice(0, idx + 1)}••••`;
+  } catch (_) {
+    return '***';
+  }
+}
+
+function redactError(msg) {
+  if (!msg) return null;
+  return String(msg)
+    .replace(/rtmps?:\/\/[^\s|[\]]+/gi, 'rtmp://***')
+    .slice(0, 160);
+}
+
+function getSystemInfo() {
+  const cpus = os.cpus() || [];
+  let diskFreeGb = null;
+  try {
+    const df = execSync('df -BG / | tail -1', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim()
+      .split(/\s+/);
+    if (df[3]) diskFreeGb = parseInt(df[3].replace(/[^0-9]/g, ''), 10);
+  } catch (_) {}
+  return {
+    arch: os.arch(),
+    cpuCount: cpus.length,
+    totalMemMb: Math.round(os.totalmem() / 1024 / 1024),
+    freeMemMb: Math.round(os.freemem() / 1024 / 1024),
+    diskFreeGb,
+    loadAvg: os.loadavg().map((n) => Number(n.toFixed(2))),
+    ffmpeg: FFMPEG_INFO.available,
+    rtmpIngestPort: RTMP_INGEST_PORT,
+  };
+}
+
+function getPublicStatus() {
+  const targets = [];
+  for (const t of state.targets.values()) {
+    targets.push({
+      id: t.id,
+      name: t.name,
+      endpoint: maskUrl(t.url),
+      status: t.status,
+      startedAt: t.startedAt,
+      lastError: t.lastError,
+      restarts: t.restarts,
+    });
+  }
+  return {
+    active: state.active,
+    mode: state.mode,
+    streamStartedAt: state.streamStartedAt,
+    bytesIn: state.bytesIn,
+    bitrateKbpsIn: state.bitrateKbpsIn,
+    videoCodecHint: state.videoCodecHint,
+    targets,
+    system: getSystemInfo(),
+  };
+}
+
+setInterval(() => {
+  const now = Date.now();
+  const dt = (now - state.lastByteSample.time) / 1000;
+  const db = state.bytesIn - state.lastByteSample.bytes;
+  if (dt > 0) {
+    state.bitrateKbpsIn = state.active ? Math.round((db * 8) / 1000 / dt) : 0;
+  }
+  state.lastByteSample = { time: now, bytes: state.bytesIn };
+}, 2000).unref();
+
+function setSecurityHeaders(req, res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Vary', 'Origin');
+
+  const origin = (req.headers['origin'] || '').replace(/\/+$/, '');
+  if (ALLOWED_ORIGINS.length > 0) {
+    if (origin && ALLOWED_ORIGINS.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+    }
+  } else if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Max-Age', '86400');
+}
+
+function sendJson(req, res, status, obj) {
+  setSecurityHeaders(req, res);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(obj));
+}
+
+function readJsonBody(req, limitBytes = 128 * 1024) {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > limitBytes) {
+        reject(new Error('Body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch (_) {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function getBearerToken(req) {
+  const header = req.headers['authorization'] || '';
+  if (header.toLowerCase().startsWith('bearer ')) {
+    return header.slice(7).trim().toUpperCase();
+  }
+  return '';
+}
+
+function isLoopback(addr) {
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+// FFmpeg multistream management
+function buildRtmpArgs(targetUrl, copyVideo = true) {
+  const args = [
+    '-loglevel', 'warning',
+    '-fflags', '+genpts+nobuffer',
+    '-i', 'pipe:0',
+  ];
+  if (copyVideo) {
+    args.push('-c:v', 'copy');
+  } else {
+    args.push(
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      '-tune', 'zerolatency',
+      '-pix_fmt', 'yuv420p',
+      '-g', '60',
+      '-keyint_min', '60'
+    );
+  }
+  args.push(
+    '-c:a', 'aac',
+    '-ar', '44100',
+    '-b:a', '128k',
+    '-f', 'flv',
+    '-flvflags', 'no_duration_filesize',
+    '--',
+    targetUrl
+  );
+  return args;
+}
+
+function stopTarget(t) {
+  if (t.restartTimer) {
+    clearTimeout(t.restartTimer);
+    t.restartTimer = null;
+  }
+  if (t.proc) {
+    t.stopping = true;
+    try { t.proc.stdin.end(); } catch (_) {}
+    try { t.proc.kill('SIGTERM'); } catch (_) {}
+    const proc = t.proc;
+    setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch (_) {}
+    }, 2000).unref();
+    t.proc = null;
+  }
+  t.status = 'stopped';
+}
+
+function startTargetRelay(t, sourceUrl) {
+  if (!FFMPEG_INFO.available) {
+    t.status = 'error';
+    t.lastError = 'ffmpeg is not installed on VPS';
+    return;
+  }
+  t.stopping = false;
+  t.status = 'connecting';
+  t.lastError = null;
+  t.startedAt = Date.now();
+
+  const args = [
+    '-loglevel', 'warning',
+    '-re',
+    '-i', sourceUrl,
+    '-c:v', 'copy',
+    '-c:a', 'copy',
+    '-f', 'flv',
+    '-flvflags', 'no_duration_filesize',
+    '--',
+    t.url,
+  ];
+
+  const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  t.proc = proc;
+
+  proc.stderr.on('data', (buf) => {
+    const line = buf.toString().trim().split('\n').pop();
+    if (line) t.lastError = redactError(line);
+  });
+
+  const liveTimer = setTimeout(() => {
+    if (t.proc === proc && !t.stopping) t.status = 'live';
+  }, 2500);
+  liveTimer.unref();
+
+  proc.on('exit', (code) => {
+    clearTimeout(liveTimer);
+    if (t.proc === proc) t.proc = null;
+    if (t.stopping || !state.active) {
+      t.status = 'stopped';
+      return;
+    }
+    t.status = 'reconnecting';
+    t.restarts = (t.restarts || 0) + 1;
+    t.lastError = t.lastError || `FFmpeg exited (code ${code})`;
+    if (t.restarts <= 5) {
+      t.restartTimer = setTimeout(() => {
+        if (state.active && !t.stopping) startTargetRelay(t, sourceUrl);
+      }, Math.min(5000, 1000 * t.restarts));
+    } else {
+      t.status = 'error';
+    }
+  });
+}
+
+function stopAllStreams() {
+  state.active = false;
+  state.mode = null;
+  state.streamStartedAt = null;
+  state.bitrateKbpsIn = 0;
+
+  if (state.ingestFfmpeg) {
+    try { state.ingestFfmpeg.stdin.end(); } catch (_) {}
+    try { state.ingestFfmpeg.kill('SIGTERM'); } catch (_) {}
+    const proc = state.ingestFfmpeg;
+    setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch (_) {}
+    }, 2000).unref();
+    state.ingestFfmpeg = null;
+  }
+
+  for (const t of state.targets.values()) {
+    stopTarget(t);
+  }
+  state.targets.clear();
+}
+
+function startBrowserIngestFfmpeg(targets, codecHint) {
+  const isH264 = codecHint === 'h264';
+  if (targets.length === 1) {
+    const t = targets[0];
+    const proc = spawn('ffmpeg', buildRtmpArgs(t.url, isH264), { stdio: ['pipe', 'ignore', 'pipe'] });
+    t.proc = proc;
+    t.status = 'connecting';
+    t.startedAt = Date.now();
+    state.ingestFfmpeg = proc;
+
+    proc.stderr.on('data', (buf) => {
+      const line = buf.toString().trim().split('\n').pop();
+      if (line) t.lastError = redactError(line);
+    });
+    const liveTimer = setTimeout(() => {
+      if (t.proc === proc && state.active) t.status = 'live';
+    }, 2500);
+    liveTimer.unref();
+    proc.on('exit', (code) => {
+      clearTimeout(liveTimer);
+      if (state.ingestFfmpeg === proc) state.ingestFfmpeg = null;
+      t.proc = null;
+      if (state.active) {
+        t.status = 'error';
+        t.lastError = t.lastError || `FFmpeg exited (${code})`;
+      } else {
+        t.status = 'stopped';
+      }
+    });
+    return;
+  }
+
+  const teeList = targets
+    .map((t) => `[f=flv:onfail=ignore]${t.url}`)
+    .join('|');
+
+  const args = [
+    '-loglevel', 'warning',
+    '-fflags', '+genpts+nobuffer',
+    '-i', 'pipe:0',
+  ];
+
+  if (isH264) {
+    args.push('-c:v', 'copy');
+  } else {
+    args.push(
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      '-tune', 'zerolatency',
+      '-pix_fmt', 'yuv420p',
+      '-g', '60',
+      '-keyint_min', '60'
+    );
+  }
+
+  args.push(
+    '-c:a', 'aac',
+    '-ar', '44100',
+    '-b:a', '128k',
+    '-f', 'tee',
+    '-map', '0:v?',
+    '-map', '0:a?',
+    '--',
+    teeList
+  );
+
+  const proc = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'pipe'] });
+  state.ingestFfmpeg = proc;
+  for (const t of targets) {
+    t.status = 'connecting';
+    t.startedAt = Date.now();
+  }
+
+  proc.stderr.on('data', (buf) => {
+    const line = buf.toString().trim().split('\n').pop();
+    if (!line) return;
+    const safe = redactError(line);
+    for (const t of targets) t.lastError = safe;
+  });
+
+  const liveTimer = setTimeout(() => {
+    if (state.ingestFfmpeg === proc && state.active) {
+      for (const t of targets) t.status = 'live';
+    }
+  }, 2500);
+  liveTimer.unref();
+
+  proc.on('exit', (code) => {
+    clearTimeout(liveTimer);
+    if (state.ingestFfmpeg === proc) state.ingestFfmpeg = null;
+    for (const t of targets) {
+      if (state.active) {
+        t.status = 'error';
+        t.lastError = t.lastError || `FFmpeg tee exited (${code})`;
+      } else {
+        t.status = 'stopped';
+      }
+    }
+  });
+}
+
+// HTTP Server
+const server = http.createServer(async (req, res) => {
+  const parsedUrl = new URL(req.url, 'http://localhost');
+  const pathname = parsedUrl.pathname;
+
+  if (req.method === 'OPTIONS') {
+    setSecurityHeaders(req, res);
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  // Loopback-only MediaMTX authentication webhook (secures OBS port 1935)
+  if (pathname === '/internal/mediamtx-auth' && req.method === 'POST') {
+    if (!isLoopback(req.socket.remoteAddress)) {
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+    try {
+      const body = await readJsonBody(req, 16 * 1024);
+      const action = body.action || '';
+      const pathName = String(body.path || '');
+      // Allow local relay reads from loopback; require exact obsKey for publish
+      if (action === 'read' && isLoopback(body.ip || '')) {
+        res.writeHead(200);
+        res.end('OK');
+        return;
+      }
+      const expectedPath = `live/${PAIRING.obsKey}`;
+      if (action === 'publish' && timingSafeEquals(pathName, expectedPath)) {
+        res.writeHead(200);
+        res.end('OK');
+        return;
+      }
+      res.writeHead(401);
+      res.end('Unauthorized');
+    } catch (_) {
+      res.writeHead(400);
+      res.end('Bad Request');
+    }
+    return;
+  }
+
+  // Minimal public health check (no internal details leaked)
+  if (pathname === '/' || pathname === '/api/health') {
+    return sendJson(req, res, 200, {
+      ok: true,
+      service: 'RelayCast',
+      requiresPairing: true,
+    });
+  }
+
+  // Rate limit + Pairing Code auth for all other routes
+  const ip = getClientIp(req);
+  if (isIpLocked(ip)) {
+    return sendJson(req, res, 429, {
+      ok: false,
+      error: 'Too many failed attempts. Try again in 15 minutes.',
+    });
+  }
+
+  const provided = getBearerToken(req);
+  if (!timingSafeEquals(provided, PAIRING.code)) {
+    recordAuthFailure(ip);
+    return sendJson(req, res, 401, { ok: false, error: 'Invalid pairing code' });
+  }
+  clearAuthFailures(ip);
+
+  // One-time WebSocket ticket so pairing code is never placed in a URL query string
+  if (pathname === '/api/ws-ticket' && req.method === 'POST') {
+    const ticket = crypto.randomBytes(24).toString('hex');
+    wsTickets.set(ticket, Date.now() + WS_TICKET_TTL_MS);
+    return sendJson(req, res, 200, {
+      ok: true,
+      ticket,
+      expiresInSec: Math.round(WS_TICKET_TTL_MS / 1000),
+    });
+  }
+
+  if (pathname === '/api/status' && req.method === 'GET') {
+    return sendJson(req, res, 200, {
+      ok: true,
+      obs: {
+        rtmpUrl: `rtmp://<YOUR_VPS_IP>:${RTMP_INGEST_PORT}/live`,
+        streamKey: PAIRING.obsKey,
+      },
+      ...getPublicStatus(),
+    });
+  }
+
+  if (pathname === '/api/pair' && req.method === 'POST') {
+    return sendJson(req, res, 200, {
+      ok: true,
+      paired: true,
+      obs: {
+        rtmpUrl: `rtmp://<YOUR_VPS_IP>:${RTMP_INGEST_PORT}/live`,
+        streamKey: PAIRING.obsKey,
+      },
+      system: getSystemInfo(),
+    });
+  }
+
+  if (pathname === '/api/stream/start' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const mode = body.mode === 'obs' ? 'obs' : 'browser';
+      const codecHint = ['h264', 'vp8', 'vp9'].includes(body.codecHint) ? body.codecHint : 'h264';
+      const rawTargets = Array.isArray(body.targets) ? body.targets : [];
+
+      if (rawTargets.length > MAX_TARGETS) {
+        return sendJson(req, res, 400, {
+          ok: false,
+          error: `Maximum ${MAX_TARGETS} destinations allowed at once.`,
+        });
+      }
+
+      const validTargets = [];
+      for (const item of rawTargets) {
+        const url = await sanitizeAndVerifyTargetUrl(item.url);
+        if (!url) continue;
+        validTargets.push({
+          id: String(item.id || crypto.randomBytes(4).toString('hex')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32),
+          name: String(item.name || 'RTMP Target').slice(0, 60),
+          url,
+          status: 'starting',
+          startedAt: Date.now(),
+          lastError: null,
+          restarts: 0,
+          proc: null,
+          stopping: false,
+        });
+      }
+
+      if (!validTargets.length) {
+        return sendJson(req, res, 400, {
+          ok: false,
+          error: 'At least one valid public rtmp:// or rtmps:// destination is required.',
+        });
+      }
+      if (!FFMPEG_INFO.available) {
+        return sendJson(req, res, 500, { ok: false, error: 'ffmpeg is not installed on the VPS' });
+      }
+
+      stopAllStreams();
+      state.active = true;
+      state.mode = mode;
+      state.videoCodecHint = codecHint;
+      state.streamStartedAt = Date.now();
+      state.bytesIn = 0;
+      state.lastByteSample = { time: Date.now(), bytes: 0 };
+
+      for (const t of validTargets) state.targets.set(t.id, t);
+
+      if (mode === 'obs') {
+        const sourceUrl = `${MEDIAMTX_RTMP}/${PAIRING.obsKey}`;
+        for (const t of validTargets) startTargetRelay(t, sourceUrl);
+      } else {
+        startBrowserIngestFfmpeg(validTargets, codecHint);
+      }
+
+      return sendJson(req, res, 200, { ok: true, ...getPublicStatus() });
+    } catch (err) {
+      return sendJson(req, res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (pathname === '/api/stream/stop' && req.method === 'POST') {
+    stopAllStreams();
+    return sendJson(req, res, 200, { ok: true, ...getPublicStatus() });
+  }
+
+  return sendJson(req, res, 404, { ok: false, error: 'Not found' });
+});
+
+// Minimal RFC 6455 WebSocket upgrade handler (single-use ticket auth)
+function sendWsFrame(socket, opcode, payload = Buffer.alloc(0)) {
+  if (socket.destroyed) return;
+  const len = payload.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.alloc(2);
+    header[0] = 0x80 | opcode;
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x80 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  socket.write(Buffer.concat([header, payload]));
+}
+
+server.on('upgrade', (req, socket) => {
+  const parsedUrl = new URL(req.url, 'http://localhost');
+  if (parsedUrl.pathname !== '/ws/ingest') {
+    socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  const origin = (req.headers['origin'] || '').replace(/\/+$/, '');
+  if (ALLOWED_ORIGINS.length > 0 && (!origin || !ALLOWED_ORIGINS.includes(origin))) {
+    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  const ticket = parsedUrl.searchParams.get('ticket') || '';
+  const exp = wsTickets.get(ticket);
+  wsTickets.delete(ticket); // strictly single-use
+  if (!exp || Date.now() > exp) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  const key = req.headers['sec-websocket-key'];
+  if (!key) {
+    socket.destroy();
+    return;
+  }
+  const accept = crypto
+    .createHash('sha1')
+    .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0C5B11`)
+    .digest('base64');
+
+  socket.write(
+    [
+      'HTTP/1.1 101 Switching Protocols',
+      'Upgrade: websocket',
+      'Connection: Upgrade',
+      `Sec-WebSocket-Accept: ${accept}`,
+      '\r\n',
+    ].join('\r\n')
+  );
+
+  // Close any previous publisher to guarantee single active ingest
+  if (state.activeWs && !state.activeWs.destroyed) {
+    try { state.activeWs.destroy(); } catch (_) {}
+  }
+  state.activeWs = socket;
+  socket.setNoDelay(true);
+
+  let buffer = Buffer.alloc(0);
+
+  socket.on('data', (chunk) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    if (buffer.length > 32 * 1024 * 1024) {
+      socket.destroy();
+      return;
+    }
+    while (buffer.length >= 2) {
+      const byte1 = buffer[0];
+      const byte2 = buffer[1];
+      const opcode = byte1 & 0x0f;
+      const masked = (byte2 & 0x80) !== 0;
+      let payloadLen = byte2 & 0x7f;
+      let offset = 2;
+
+      // RFC 6455 requires client-to-server frames to be masked
+      if (!masked) {
+        socket.destroy();
+        return;
+      }
+
+      if (payloadLen === 126) {
+        if (buffer.length < 4) return;
+        payloadLen = buffer.readUInt16BE(2);
+        offset = 4;
+      } else if (payloadLen === 127) {
+        if (buffer.length < 10) return;
+        const bigLen = buffer.readBigUInt64BE(2);
+        if (bigLen > BigInt(16 * 1024 * 1024)) {
+          socket.destroy();
+          return;
+        }
+        payloadLen = Number(bigLen);
+        offset = 10;
+      }
+
+      if (buffer.length < offset + 4 + payloadLen) return;
+
+      const maskKey = buffer.subarray(offset, offset + 4);
+      offset += 4;
+      const payload = Buffer.from(buffer.subarray(offset, offset + payloadLen));
+      buffer = buffer.subarray(offset + payloadLen);
+
+      for (let i = 0; i < payload.length; i++) {
+        payload[i] ^= maskKey[i & 3];
+      }
+
+      if (opcode === 0x08) {
+        sendWsFrame(socket, 0x08);
+        socket.end();
+        return;
+      } else if (opcode === 0x09) {
+        sendWsFrame(socket, 0x0a, payload);
+      } else if (opcode === 0x02 && state.active && state.mode === 'browser' && state.activeWs === socket) {
+        state.bytesIn += payload.length;
+        if (state.ingestFfmpeg && state.ingestFfmpeg.stdin && state.ingestFfmpeg.stdin.writable) {
+          state.ingestFfmpeg.stdin.write(payload);
+        }
+      }
+    }
+  });
+
+  const cleanup = () => {
+    if (state.activeWs === socket) state.activeWs = null;
+  };
+  socket.on('close', cleanup);
+  socket.on('error', cleanup);
+});
+
+process.on('SIGINT', () => {
+  stopAllStreams();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  stopAllStreams();
+  process.exit(0);
+});
+
+server.listen(PORT, BIND_HOST, () => {
+  const line = '═'.repeat(60);
+  console.log(`\n${line}`);
+  console.log('  RelayCast VPS Relay (Hardened) is running!');
+  console.log(line);
+  console.log(`  API Binding    : ${BIND_HOST}:${PORT} (use HTTPS tunnel/reverse proxy)`);
+  console.log(`  RTMP Ingest    : rtmp://<YOUR_VPS_IP>:${RTMP_INGEST_PORT}/live`);
+  console.log(`  OBS Stream Key : ${PAIRING.obsKey}`);
+  console.log(`  Pairing Code   : ${PAIRING.code}`);
+  console.log(`  CORS Allowlist : ${ALLOWED_ORIGINS.length ? ALLOWED_ORIGINS.join(', ') : 'Any origin (Bearer required)'}`);
+  console.log(`  Arch / CPUs    : ${os.arch()} / ${os.cpus().length} vCPU`);
+  console.log(`  FFmpeg         : ${FFMPEG_INFO.available ? 'OK' : 'MISSING (install ffmpeg!)'}`);
+  console.log(`${line}\n`);
+});

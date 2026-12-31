@@ -1,0 +1,26 @@
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: relaycast-mediamtx
+    restart: unless-stopped
+    ports:
+      - "1935:1935"
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+
+  relaycast:
+    build: .
+    container_name: relaycast-api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      - BIND_HOST=0.0.0.0
+      - PORT=8090
+      - RTMP_INGEST_PORT=1935
+      - MEDIAMTX_RTMP=rtmp://mediamtx:1935/live
+      - DATA_DIR=/data
+    volumes:
+      - ./data:/data
+    depends_on:
+      - mediamtx

@@ -1,0 +1,9 @@
+{
+  "name": "RelayCast Studio",
+  "short_name": "RelayCast",
+  "description": "Self-hosted multistream studio & VPS relay with local-only browser storage.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#6366f1"
+}

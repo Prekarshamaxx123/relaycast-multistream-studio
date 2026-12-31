@@ -1,0 +1,10 @@
+# Never commit secrets, pairing codes, logs, or exported stream key backups
+vps/.data/
+vps/data/
+vps/.mediamtx.log
+vps/.tunnel.log
+vps/cloudflared
+vps/mediamtx
+*.log
+*backup*.json
+.env
