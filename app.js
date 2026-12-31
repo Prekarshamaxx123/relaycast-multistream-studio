@@ -496,7 +496,6 @@ let smoothBins = new Float32Array(32); // Smoothed 32 frequency bands (0..1)
 let waveTestUntil = 0; // Timestamp for "Test Wave" button preview
 let pickingChromaForSourceId = null; // Eyedropper mode: click canvas to sample exact BG color
 const chromaPickCanvas = document.createElement('canvas');
-chromaPickCanvas.width = 1; chromaPickCanvas.height = 1;
 const chromaPickCtx = chromaPickCanvas.getContext('2d', { willReadFrequently: true });
 
 function setChromaPickingMode(sourceId) {
@@ -508,8 +507,8 @@ function setChromaPickingMode(sourceId) {
   canvas.style.cursor = pickingChromaForSourceId ? 'crosshair' : '';
 }
 
-// Sample raw UN-KEYED pixel straight from the target source's media element (works even when chromaEnabled is already true,
-// even when another layer covers it, and even when another cross-origin image tainted the main stage canvas!).
+// Sample raw UN-KEYED pixel straight from target source using a FULL-FRAME offscreen draw
+// (Chromium GPU video decoders return [0,0,0,0] on 1x1 cropped drawImage, so full-frame draw guarantees exact RGB!).
 function sampleSourceOrStageHex(targetSrc, pt) {
   if (targetSrc && targetSrc.visible) {
     let mediaEl = null;
@@ -533,6 +532,7 @@ function sampleSourceOrStageHex(targetSrc, pt) {
           const fit = targetSrc.props?.fit || (targetSrc.type === 'image' ? 'stretch' : 'cover');
           let u = (lx - targetSrc.x) / targetSrc.w;
           let v = (ly - targetSrc.y) / targetSrc.h;
+          if (targetSrc.props?.flipH) u = 1 - u;
           const mr = mw / mh, tr = targetSrc.w / targetSrc.h;
           if (fit === 'cover') {
             if (mr > tr) { const vis = tr / mr; u = (1 - vis) / 2 + u * vis; }
@@ -545,13 +545,18 @@ function sampleSourceOrStageHex(targetSrc, pt) {
             v = (ly - oy) / dh;
           }
           if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
-            const sx = Math.max(0, Math.min(mw - 1, Math.floor(u * mw)));
-            const sy = Math.max(0, Math.min(mh - 1, Math.floor(v * mh)));
+            const tw = Math.max(32, Math.min(320, Math.round(mw)));
+            const th = Math.max(18, Math.round((mh / mw) * tw));
+            const sx = Math.max(0, Math.min(tw - 1, Math.floor(u * tw)));
+            const sy = Math.max(0, Math.min(th - 1, Math.floor(v * th)));
             try {
-              chromaPickCtx.clearRect(0, 0, 1, 1);
-              chromaPickCtx.drawImage(mediaEl, sx, sy, 1, 1, 0, 0, 1, 1);
-              const d = chromaPickCtx.getImageData(0, 0, 1, 1).data;
-              return rgbToHex(d[0], d[1], d[2]);
+              if (chromaPickCanvas.width !== tw || chromaPickCanvas.height !== th) {
+                chromaPickCanvas.width = tw; chromaPickCanvas.height = th;
+              }
+              chromaPickCtx.clearRect(0, 0, tw, th);
+              chromaPickCtx.drawImage(mediaEl, 0, 0, tw, th);
+              const d = chromaPickCtx.getImageData(sx, sy, 1, 1).data;
+              if (d[3] > 10) return rgbToHex(d[0], d[1], d[2]);
             } catch (_) {
               return { error: 'CORS' };
             }
@@ -563,10 +568,17 @@ function sampleSourceOrStageHex(targetSrc, pt) {
       return { error: 'IFRAME' };
     }
   }
-  const px = Math.max(0, Math.min(canvas.width - 1, Math.round((pt.x / BASE_W) * canvas.width)));
-  const py = Math.max(0, Math.min(canvas.height - 1, Math.round((pt.y / BASE_H) * canvas.height)));
+  // Fallback: copy stageCanvas into our CPU-backed offscreen canvas before reading pixel
+  const sw = 320, sh = Math.max(18, Math.round((canvas.height / Math.max(1, canvas.width)) * sw));
+  const px = Math.max(0, Math.min(sw - 1, Math.floor((pt.x / BASE_W) * sw)));
+  const py = Math.max(0, Math.min(sh - 1, Math.floor((pt.y / BASE_H) * sh)));
   try {
-    const rgba = ctx.getImageData(px, py, 1, 1).data;
+    if (chromaPickCanvas.width !== sw || chromaPickCanvas.height !== sh) {
+      chromaPickCanvas.width = sw; chromaPickCanvas.height = sh;
+    }
+    chromaPickCtx.clearRect(0, 0, sw, sh);
+    chromaPickCtx.drawImage(canvas, 0, 0, sw, sh);
+    const rgba = chromaPickCtx.getImageData(px, py, 1, 1).data;
     return rgbToHex(rgba[0], rgba[1], rgba[2]);
   } catch (_) {
     return { error: 'CORS' };
