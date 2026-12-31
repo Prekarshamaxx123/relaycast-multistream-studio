@@ -494,6 +494,83 @@ let fftSpectrumData = null; // REAL Web Audio FFT frequency bins (per-bar uneven
 let smoothBins = new Float32Array(32); // Smoothed 32 frequency bands (0..1)
 let waveTestUntil = 0; // Timestamp for "Test Wave" button preview
 let pickingChromaForSourceId = null; // Eyedropper mode: click canvas to sample exact BG color
+const chromaPickCanvas = document.createElement('canvas');
+chromaPickCanvas.width = 1; chromaPickCanvas.height = 1;
+const chromaPickCtx = chromaPickCanvas.getContext('2d', { willReadFrequently: true });
+
+function setChromaPickingMode(sourceId) {
+  pickingChromaForSourceId = sourceId || null;
+  const wrap = $('canvasWrap');
+  const loupe = $('chromaLoupe');
+  if (wrap) wrap.classList.toggle('picking-chroma', !!pickingChromaForSourceId);
+  if (loupe && !pickingChromaForSourceId) loupe.classList.add('hidden');
+  canvas.style.cursor = pickingChromaForSourceId ? 'crosshair' : '';
+}
+
+// Sample raw UN-KEYED pixel straight from the target source's media element (works even when chromaEnabled is already true,
+// even when another layer covers it, and even when another cross-origin image tainted the main stage canvas!).
+function sampleSourceOrStageHex(targetSrc, pt) {
+  if (targetSrc && targetSrc.visible) {
+    let mediaEl = null;
+    if (targetSrc.type === 'camera' && media.camStream && media.camVideo?.readyState >= 2) mediaEl = media.camVideo;
+    else if (targetSrc.type === 'screen' && media.screenStream && media.screenVideo?.readyState >= 2) mediaEl = media.screenVideo;
+    else if (targetSrc.type === 'video') { const v = getVideoPlayer(targetSrc); if (v && v.readyState >= 2 && v.videoWidth > 0) mediaEl = v; }
+    else if (targetSrc.type === 'image') { const im = getImage(targetSrc.props?.src); if (im && im.complete && im.naturalWidth > 0) mediaEl = im; }
+    else if (targetSrc.type === 'website') { const cap = websiteTabStreams.get(targetSrc.id); if (cap?.video?.readyState >= 2 && cap.video.videoWidth > 0) mediaEl = cap.video; }
+
+    if (mediaEl) {
+      const mw = mediaEl.videoWidth || mediaEl.naturalWidth || 0;
+      const mh = mediaEl.videoHeight || mediaEl.naturalHeight || 0;
+      if (mw > 0 && mh > 0) {
+        // Undo source rotation around center if set
+        const cx = targetSrc.x + targetSrc.w / 2, cy = targetSrc.y + targetSrc.h / 2;
+        const rad = -((Number(targetSrc.rotation) || 0) * Math.PI) / 180;
+        const dx = pt.x - cx, dy = pt.y - cy;
+        const lx = cx + dx * Math.cos(rad) - dy * Math.sin(rad);
+        const ly = cy + dx * Math.sin(rad) + dy * Math.cos(rad);
+        if (lx >= targetSrc.x && lx <= targetSrc.x + targetSrc.w && ly >= targetSrc.y && ly <= targetSrc.y + targetSrc.h) {
+          const fit = targetSrc.props?.fit || (targetSrc.type === 'image' ? 'stretch' : 'cover');
+          let u = (lx - targetSrc.x) / targetSrc.w;
+          let v = (ly - targetSrc.y) / targetSrc.h;
+          const mr = mw / mh, tr = targetSrc.w / targetSrc.h;
+          if (fit === 'cover') {
+            if (mr > tr) { const vis = tr / mr; u = (1 - vis) / 2 + u * vis; }
+            else { const vis = mr / tr; v = (1 - vis) / 2 + v * vis; }
+          } else if (fit === 'contain') {
+            let dw = targetSrc.w, dh = targetSrc.h, ox = targetSrc.x, oy = targetSrc.y;
+            if (mr > tr) { dh = targetSrc.w / mr; oy = targetSrc.y + (targetSrc.h - dh) / 2; }
+            else { dw = targetSrc.h * mr; ox = targetSrc.x + (targetSrc.w - dw) / 2; }
+            u = (lx - ox) / dw;
+            v = (ly - oy) / dh;
+          }
+          if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+            const sx = Math.max(0, Math.min(mw - 1, Math.floor(u * mw)));
+            const sy = Math.max(0, Math.min(mh - 1, Math.floor(v * mh)));
+            try {
+              chromaPickCtx.clearRect(0, 0, 1, 1);
+              chromaPickCtx.drawImage(mediaEl, sx, sy, 1, 1, 0, 0, 1, 1);
+              const d = chromaPickCtx.getImageData(0, 0, 1, 1).data;
+              return rgbToHex(d[0], d[1], d[2]);
+            } catch (_) {
+              return { error: 'CORS' };
+            }
+          }
+        }
+      }
+    }
+    if (targetSrc.type === 'website' && !websiteTabStreams.has(targetSrc.id)) {
+      return { error: 'IFRAME' };
+    }
+  }
+  const px = Math.max(0, Math.min(canvas.width - 1, Math.round((pt.x / BASE_W) * canvas.width)));
+  const py = Math.max(0, Math.min(canvas.height - 1, Math.round((pt.y / BASE_H) * canvas.height)));
+  try {
+    const rgba = ctx.getImageData(px, py, 1, 1).data;
+    return rgbToHex(rgba[0], rgba[1], rgba[2]);
+  } catch (_) {
+    return { error: 'CORS' };
+  }
+}
 
 function sampleSpectrumBins(sensitivity = 1.8) {
   // During "Test Wave" preview, generate organic asymmetric pseudo-speech peaks
@@ -3374,26 +3451,27 @@ canvas.addEventListener('pointerdown', (ev) => {
     window.RelayCastOverlays.addStroke(col, wid, pt.x, pt.y);
     return;
   }
-  // Eyedropper mode: sample exact pixel color directly from preview canvas!
+  // Eyedropper mode: sample exact RAW pixel color directly from target source (or preview canvas fallback)!
   if (pickingChromaForSourceId) {
+    ev.preventDefault();
+    ev.stopPropagation();
     const targetSrc = activeScene()?.sources.find((x) => x.id === pickingChromaForSourceId);
     const pt = canvasCoords(ev);
-    const px = Math.max(0, Math.min(canvas.width - 1, Math.round((pt.x / BASE_W) * canvas.width)));
-    const py = Math.max(0, Math.min(canvas.height - 1, Math.round((pt.y / BASE_H) * canvas.height)));
-    try {
-      const rgba = ctx.getImageData(px, py, 1, 1).data;
-      const hex = rgbToHex(rgba[0], rgba[1], rgba[2]);
+    const result = sampleSourceOrStageHex(targetSrc, pt);
+    if (typeof result === 'string') {
       if (targetSrc) {
-        targetSrc.props = { ...(targetSrc.props || {}), chromaEnabled: true, chromaColor: hex };
+        targetSrc.props = { ...(targetSrc.props || {}), chromaEnabled: true, chromaColor: result };
         saveState();
         renderInspector();
-        showToast(`Picked ${hex} — background removed!`, 'ok');
+        showToast(`Picked ${result} — background removed!`, 'ok');
       }
-    } catch (err) {
-      showToast('Could not sample pixel (CORS-protected image).', 'warn');
+    } else if (result?.error === 'IFRAME') {
+      showToast('Click "Capture Tab (True Green Screen)" first to pick color from a Website URL.', 'warn');
+    } else {
+      showToast('Could not sample pixel (CORS-protected image URL). Upload the file locally instead.', 'warn');
     }
-    pickingChromaForSourceId = null;
-    canvas.style.cursor = '';
+    setChromaPickingMode(null);
+    renderInspector();
     return;
   }
   if (live.active || appState.layoutLocked || previewFailover) {
@@ -3429,7 +3507,40 @@ canvas.addEventListener('pointerdown', (ev) => {
   renderInspector();
   updateLiveHud();
 });
+canvas.addEventListener('pointerleave', () => {
+  const loupe = $('chromaLoupe');
+  if (loupe) loupe.classList.add('hidden');
+});
+window.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && pickingChromaForSourceId) {
+    setChromaPickingMode(null);
+    renderInspector();
+    showToast('Color picking cancelled.', 'info');
+  }
+});
 canvas.addEventListener('pointermove', (ev) => {
+  if (pickingChromaForSourceId) {
+    const loupe = $('chromaLoupe');
+    const sw = $('chromaLoupeSwatch');
+    const hx = $('chromaLoupeHex');
+    const wrap = $('canvasWrap');
+    if (loupe && wrap) {
+      const r = wrap.getBoundingClientRect();
+      loupe.style.left = `${Math.max(0, Math.min(r.width - 96, ev.clientX - r.left))}px`;
+      loupe.style.top = `${Math.max(34, Math.min(r.height - 6, ev.clientY - r.top))}px`;
+      loupe.classList.remove('hidden');
+      const targetSrc = activeScene()?.sources.find((x) => x.id === pickingChromaForSourceId);
+      const res = sampleSourceOrStageHex(targetSrc, canvasCoords(ev));
+      if (typeof res === 'string') {
+        if (sw) sw.style.background = res;
+        if (hx) hx.textContent = res;
+      } else {
+        if (sw) sw.style.background = 'transparent';
+        if (hx) hx.textContent = res?.error === 'IFRAME' ? 'Tab Cap' : 'CORS';
+      }
+    }
+    return;
+  }
   if (drawingNow && drawModeOn && window.RelayCastOverlays) {
     const pt = canvasCoords(ev);
     window.RelayCastOverlays.extendStroke(pt.x, pt.y);
@@ -4189,17 +4300,42 @@ function renderInspector() {
   const addChromaBlock = (labelText) => {
     addSection('Green Screen / Chroma Key');
     addCheck(labelText, !!p.chromaEnabled, (v) => { p.chromaEnabled = v; });
+    const isPicking = pickingChromaForSourceId === s.id;
     const pickBtn = document.createElement('button');
     pickBtn.type = 'button';
-    pickBtn.className = 'btn btn-xs btn-primary full';
-    pickBtn.style.marginBottom = '8px';
-    pickBtn.textContent = 'Pick Color from Preview';
+    pickBtn.className = `btn btn-xs ${isPicking ? 'btn-danger-ghost' : 'btn-primary'} full`;
+    pickBtn.style.marginBottom = '6px';
+    pickBtn.textContent = isPicking ? 'Cancel Picking (Click Preview)' : 'Pick Color from Preview';
     pickBtn.addEventListener('click', () => {
-      pickingChromaForSourceId = s.id;
-      canvas.style.cursor = 'crosshair';
-      showToast('Click the background color on the preview canvas!', 'info');
+      if (pickingChromaForSourceId === s.id) {
+        setChromaPickingMode(null);
+        renderInspector();
+        return;
+      }
+      setChromaPickingMode(s.id);
+      renderInspector();
+      showToast('Hover & click the background color on the preview (Esc to cancel).', 'info');
     });
     dyn.appendChild(pickBtn);
+    if (typeof window.EyeDropper === 'function') {
+      const edBtn = document.createElement('button');
+      edBtn.type = 'button';
+      edBtn.className = 'btn btn-xs btn-ghost full';
+      edBtn.style.marginBottom = '8px';
+      edBtn.textContent = 'Screen EyeDropper (Any Pixel)';
+      edBtn.addEventListener('click', async () => {
+        try {
+          const picked = await new window.EyeDropper().open();
+          if (picked?.sRGBHex) {
+            p.chromaEnabled = true;
+            p.chromaColor = picked.sRGBHex.toLowerCase();
+            saveState(); renderInspector();
+            showToast(`Picked ${p.chromaColor} — background removed!`, 'ok');
+          }
+        } catch (_) {}
+      });
+      dyn.appendChild(edBtn);
+    }
     addColor('Key Color', p.chromaColor || '#00ff00', (v) => { p.chromaColor = v; });
     addSlider('Similarity', Number(p.chromaSimilarity ?? 85), 10, 180, 1, '', (v) => { p.chromaSimilarity = v; });
     addSlider('Smoothness', Number(p.chromaSmoothness ?? 24), 1, 80, 1, '', (v) => { p.chromaSmoothness = v; });
