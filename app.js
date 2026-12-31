@@ -193,6 +193,9 @@ let selectedSourceId = null;
 let tickerOffset = 0;
 let previewFailover = false;
 let currentFailoverCount = 0;
+let showSafeGrid = false;
+let snapGuideX = false;
+let snapGuideY = false;
 
 function saveState() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appState)); } catch (_) {}
@@ -397,9 +400,19 @@ function renderStats() {
 function updateLayoutLockUi() {
   const btn = $('toggleLayoutLockBtn');
   const lbl = $('layoutLockLabel');
+  const wrap = $('canvasWrap');
   if (!btn || !lbl) return;
   btn.classList.toggle('locked', !!appState.layoutLocked);
-  lbl.textContent = appState.layoutLocked ? 'Layout Locked' : 'Lock Layout';
+  lbl.textContent = appState.layoutLocked ? 'Locked' : 'Lock';
+  if (wrap) wrap.classList.toggle('layout-locked', !!appState.layoutLocked);
+}
+
+function updateLockAllBtn() {
+  const btn = $('lockAllSourcesBtn');
+  const sc = activeScene();
+  if (!btn || !sc) return;
+  const allLocked = sc.sources.length > 0 && sc.sources.every((s) => s.locked);
+  btn.textContent = allLocked ? 'Unlock All' : 'Lock All';
 }
 
 // Navigation (Home, Studio, Plugins & Backup, Platforms, VPS)
@@ -748,12 +761,35 @@ function renderStage() {
     ctx.fillText('LIVE', BASE_W - 82, 40);
   }
   if (!live.active && !previewFailover) {
+    if (showSafeGrid) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(BASE_W / 3, 0); ctx.lineTo(BASE_W / 3, BASE_H);
+      ctx.moveTo((BASE_W * 2) / 3, 0); ctx.lineTo((BASE_W * 2) / 3, BASE_H);
+      ctx.moveTo(0, BASE_H / 3); ctx.lineTo(BASE_W, BASE_H / 3);
+      ctx.moveTo(0, (BASE_H * 2) / 3); ctx.lineTo(BASE_W, (BASE_H * 2) / 3);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(56,189,248,0.22)';
+      ctx.strokeRect(64, 36, BASE_W - 128, BASE_H - 72);
+      ctx.restore();
+    }
+    if (dragState) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 4]);
+      if (snapGuideX) { ctx.beginPath(); ctx.moveTo(BASE_W / 2, 0); ctx.lineTo(BASE_W / 2, BASE_H); ctx.stroke(); }
+      if (snapGuideY) { ctx.beginPath(); ctx.moveTo(0, BASE_H / 2); ctx.lineTo(BASE_W, BASE_H / 2); ctx.stroke(); }
+      ctx.restore();
+    }
     const sel = selectedSource();
     if (sel && sel.visible) {
-      ctx.strokeStyle = appState.layoutLocked ? '#f59e0b' : '#38bdf8';
+      ctx.strokeStyle = (appState.layoutLocked || sel.locked) ? '#f59e0b' : '#38bdf8';
       ctx.lineWidth = 2.5;
       ctx.strokeRect(sel.x, sel.y, sel.w, sel.h);
-      if (!appState.layoutLocked) {
+      if (!appState.layoutLocked && !sel.locked) {
         ctx.fillStyle = '#38bdf8';
         ctx.fillRect(sel.x + sel.w - 14, sel.y + sel.h - 14, 14, 14);
       }
@@ -838,9 +874,18 @@ canvas.addEventListener('pointermove', (ev) => {
   if (!s || s.id !== dragState.sourceId) return;
   const pt = canvasCoords(ev);
   if (dragState.mode === 'move') {
-    s.x = Math.round(dragState.origX + pt.x - dragState.startX);
-    s.y = Math.round(dragState.origY + pt.y - dragState.startY);
+    let nx = Math.round(dragState.origX + pt.x - dragState.startX);
+    let ny = Math.round(dragState.origY + pt.y - dragState.startY);
+    const midX = nx + s.w / 2;
+    const midY = ny + s.h / 2;
+    snapGuideX = Math.abs(midX - BASE_W / 2) <= 10;
+    snapGuideY = Math.abs(midY - BASE_H / 2) <= 10;
+    if (snapGuideX) nx = Math.round(BASE_W / 2 - s.w / 2);
+    if (snapGuideY) ny = Math.round(BASE_H / 2 - s.h / 2);
+    s.x = nx;
+    s.y = ny;
   } else {
+    snapGuideX = false; snapGuideY = false;
     s.w = Math.max(40, Math.round(dragState.origW + pt.x - dragState.startX));
     s.h = Math.max(30, Math.round(dragState.origH + pt.y - dragState.startY));
   }
@@ -849,6 +894,7 @@ canvas.addEventListener('pointermove', (ev) => {
 canvas.addEventListener('pointerup', () => {
   if (!dragState) return;
   dragState = null;
+  snapGuideX = false; snapGuideY = false;
   canvas.classList.remove('dragging');
   saveState();
 });
@@ -1019,6 +1065,7 @@ function renderSources() {
     if (selectedSourceId === b.dataset.delSrc) selectedSourceId = null;
     saveState(); renderSources(); renderInspector(); pushWidgetUpdate();
   }));
+  updateLockAllBtn();
 }
 
 function ensureMediaSourceVisible(type) {
@@ -1081,6 +1128,60 @@ $('toggleLayoutLockBtn').addEventListener('click', () => {
   saveState();
   updateLayoutLockUi();
   showToast(appState.layoutLocked ? 'Layout locked!' : 'Layout unlocked.', appState.layoutLocked ? 'warn' : 'info');
+});
+$('lockAllSourcesBtn').addEventListener('click', () => {
+  const sc = activeScene();
+  if (!sc || !sc.sources.length) return;
+  const allLocked = sc.sources.every((s) => s.locked);
+  sc.sources.forEach((s) => { s.locked = !allLocked; });
+  saveState();
+  renderSources();
+  showToast(!allLocked ? 'All sources locked!' : 'All sources unlocked.', !allLocked ? 'warn' : 'info');
+});
+$('toggleSafeGridBtn').addEventListener('click', () => {
+  showSafeGrid = !showSafeGrid;
+  $('toggleSafeGridBtn').textContent = `Guides: ${showSafeGrid ? 'On' : 'Off'}`;
+});
+$('propDupBtn').addEventListener('click', () => {
+  const s = selectedSource();
+  const sc = activeScene();
+  if (!s || !sc) return;
+  const copy = structuredClone(s);
+  copy.id = uid('src');
+  copy.name = `${s.name} Copy`;
+  copy.x += 24;
+  copy.y += 24;
+  copy.locked = false;
+  sc.sources.push(copy);
+  selectedSourceId = copy.id;
+  saveState();
+  renderSources();
+  renderInspector();
+  showToast(`Duplicated "${s.name}"`, 'ok');
+});
+
+// Studio keyboard shortcuts (Arrow nudge, Shift+Arrow 10px, L lock, V hide, Delete, Escape)
+document.addEventListener('keydown', (ev) => {
+  if (!$('tab-studio').classList.contains('active')) return;
+  const tag = (ev.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  const s = selectedSource();
+  if (!s) return;
+  const step = ev.shiftKey ? 10 : 1;
+  if (ev.key === 'Escape') { selectedSourceId = null; renderSources(); renderInspector(); return; }
+  if (ev.key === 'l' || ev.key === 'L') { s.locked = !s.locked; saveState(); renderSources(); showToast(s.locked ? 'Source locked' : 'Source unlocked', 'info'); return; }
+  if (ev.key === 'v' || ev.key === 'V') { s.visible = !s.visible; saveState(); renderSources(); pushWidgetUpdate(); return; }
+  if (appState.layoutLocked || s.locked) return;
+  if (ev.key === 'ArrowLeft') { ev.preventDefault(); s.x -= step; syncInspectorCoords(s); saveState(); }
+  else if (ev.key === 'ArrowRight') { ev.preventDefault(); s.x += step; syncInspectorCoords(s); saveState(); }
+  else if (ev.key === 'ArrowUp') { ev.preventDefault(); s.y -= step; syncInspectorCoords(s); saveState(); }
+  else if (ev.key === 'ArrowDown') { ev.preventDefault(); s.y += step; syncInspectorCoords(s); saveState(); }
+  else if (ev.key === 'Delete' || ev.key === 'Backspace') {
+    const sc = activeScene();
+    sc.sources = sc.sources.filter((x) => x.id !== s.id);
+    selectedSourceId = null;
+    saveState(); renderSources(); renderInspector();
+  }
 });
 $('failoverModeSelect').addEventListener('change', (e) => { appState.failover.mode = e.target.value; saveState(); });
 $('failoverTextInput').addEventListener('input', (e) => { appState.failover.text = e.target.value.slice(0, 48); saveState(); });
@@ -1240,7 +1341,7 @@ async function toggleCamera() {
     media.camStream.getTracks().forEach((t) => t.stop());
     media.camStream = null;
     media.camVideo.srcObject = null;
-    $('toggleCamLabel').textContent = 'Start Camera';
+    $('toggleCamLabel').textContent = 'Camera';
     updateHomeProgress();
     showToast('Camera stopped.', 'info');
     return;
@@ -1259,7 +1360,7 @@ async function toggleCamera() {
     await media.camVideo.play().catch(() => {});
     if (stream.getAudioTracks().length) connectAudioTrack(stream, 'mic');
     ensureMediaSourceVisible('camera');
-    $('toggleCamLabel').textContent = 'Stop Camera';
+    $('toggleCamLabel').textContent = 'Stop Cam';
     updateHomeProgress();
     showToast('Camera active!', 'ok');
   } catch (err) {
@@ -1272,7 +1373,7 @@ async function toggleScreen() {
     media.screenStream.getTracks().forEach((t) => t.stop());
     media.screenStream = null;
     media.screenVideo.srcObject = null;
-    $('toggleScreenLabel').textContent = 'Share Screen';
+    $('toggleScreenLabel').textContent = 'Screen';
     showToast('Screen share stopped.', 'info');
     return;
   }
@@ -1284,10 +1385,10 @@ async function toggleScreen() {
     await media.screenVideo.play().catch(() => {});
     if (stream.getAudioTracks().length) connectAudioTrack(stream, 'screen');
     ensureMediaSourceVisible('screen');
-    $('toggleScreenLabel').textContent = 'Stop Screen';
+    $('toggleScreenLabel').textContent = 'Stop Scr';
     showToast('Screen share active!', 'ok');
     stream.getVideoTracks()[0].addEventListener('ended', () => {
-      media.screenStream = null; media.screenVideo.srcObject = null; $('toggleScreenLabel').textContent = 'Share Screen';
+      media.screenStream = null; media.screenVideo.srcObject = null; $('toggleScreenLabel').textContent = 'Screen';
     });
   } catch (err) {
     showToast(err.name === 'NotAllowedError' ? 'Screen share cancelled.' : `Screen share error: ${err.message}`, 'warn');
