@@ -34,9 +34,10 @@ const LOCAL_SKIP_RE = /(?:^|\/)(?:node_modules|\.git|__MACOSX)(?:\/|$)|(?:^|\/)(
 const MAX_LOCAL_BUNDLE_BYTES = 25 * 1024 * 1024;
 
 function guessLocalMime(name, fallbackType) {
-  if (fallbackType && fallbackType !== 'application/octet-stream') return fallbackType;
   const ext = (String(name || '').split('.').pop() || '').toLowerCase();
-  return LOCAL_EXT_MIME[ext] || 'application/octet-stream';
+  if (ext && LOCAL_EXT_MIME[ext]) return LOCAL_EXT_MIME[ext];
+  if (fallbackType && fallbackType !== 'application/octet-stream') return fallbackType;
+  return 'application/octet-stream';
 }
 
 function readFileAsDataUrl(file) {
@@ -101,7 +102,8 @@ async function buildLocalHtmlBundle(fileList) {
   for (const item of normFiles) {
     if (item.rel === entry.rel) continue;
     const mime = guessLocalMime(item.rel, item.file.type);
-    const isText = /^(?:text\/|application\/(?:javascript|json|xml)|image\/svg\+xml)/i.test(mime);
+    const isText = /\.(?:html?|css|m?js|cjs|json|svg|xml|txt)$/i.test(item.rel)
+      || /^(?:text\/|application\/(?:(?:x-)?javascript|ecmascript|json|xml)|image\/svg\+xml)/i.test(mime);
     if (isText) {
       files[item.rel] = { mime, text: await item.file.text() };
     } else {
@@ -192,7 +194,7 @@ function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
         const entry = websiteFrameEls.get(s.id);
         if (entry && localHtmlCache.has(p.localHtmlId)) {
           entry.bundle = localHtmlCache.get(p.localHtmlId);
-          entry.frame.src = `sandbox.html?v=20261231be&r=${Date.now()}`;
+          entry.frame.src = `sandbox.html?v=20261231bf&r=${Date.now()}`;
           showToast('Reloaded local HTML bundle!', 'info');
         }
       });
@@ -4966,7 +4968,7 @@ function renderInspector() {
       if (!entry) return;
       if (p.localHtmlId && localHtmlCache.has(p.localHtmlId)) {
         entry.bundle = localHtmlCache.get(p.localHtmlId);
-        entry.frame.src = `sandbox.html?v=20261231be&r=${Date.now()}`;
+        entry.frame.src = `sandbox.html?v=20261231bf&r=${Date.now()}`;
         showToast('Reloaded local HTML bundle!', 'info');
       } else if (p.url && isSafeHttpUrl(p.url)) {
         entry.frame.src = p.url;
@@ -6756,7 +6758,7 @@ function syncWebsiteIframes() {
           // properly renders SVG chroma filters, animations, and images without blanking.
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
           frame.setAttribute('referrerpolicy', 'no-referrer');
-          frame.src = 'sandbox.html?v=20261231be';
+          frame.src = 'sandbox.html?v=20261231bf';
         } else {
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
           frame.setAttribute('referrerpolicy', 'no-referrer');
