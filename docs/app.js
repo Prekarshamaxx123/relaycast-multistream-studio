@@ -5538,8 +5538,8 @@ setInterval(() => {
     noiseGateStatus = noiseGateOpen ? 'open' : 'closed';
     gateGain.gain.setTargetAtTime(noiseGateOpen ? 1 : 0.008, media.audioCtx.currentTime, noiseGateOpen ? 0.012 : 0.14);
   }
-  const pill = $('setGateStatePill');
-  if (pill && !$('settingsModal')?.classList.contains('hidden')) {
+  const pill = $('gateStatePill');
+  if (pill) {
     pill.textContent = noiseGateStatus.toUpperCase();
     pill.style.color = noiseGateStatus === 'open' ? '#34d399' : noiseGateStatus === 'closed' ? '#fbbf24' : '#94a3b8';
   }
@@ -8159,7 +8159,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   }, 1000);
 })();
 
-// OBS-Style Studio Settings Modal (Output, Low-Internet Delay, Noise Gate & Sound)
+// OBS-Style Studio Settings Modal (Output & Low-Internet Stream Delay)
 (() => {
   const modal = $('settingsModal');
   if (!modal) return;
@@ -8168,12 +8168,9 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     document.querySelectorAll('[data-set-pane]').forEach((p) => p.classList.toggle('hidden', p.dataset.setPane !== id));
   };
   const syncFromState = () => {
-    // Populate quality options directly from #qualityModeSelect so presets always match 1:1
     const srcQ = $('qualityModeSelect'), dstQ = $('setQualityMode');
     if (srcQ && dstQ) {
-      if (dstQ.options.length !== srcQ.options.length) {
-        dstQ.innerHTML = srcQ.innerHTML;
-      }
+      if (dstQ.options.length !== srcQ.options.length) dstQ.innerHTML = srcQ.innerHTML;
       dstQ.value = appState.qualityMode || 'auto';
     }
     if ($('setStreamMode')) $('setStreamMode').value = appState.streamMode || 'browser';
@@ -8183,26 +8180,10 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     if ($('setStreamDelay')) $('setStreamDelay').value = delaySec;
     if ($('setStreamDelayVal')) $('setStreamDelayVal').textContent = `${delaySec}s`;
     if ($('setReconnectDelay')) $('setReconnectDelay').value = Math.max(1, Math.min(15, Number(appState.reconnectDelaySec) || 3));
-    if ($('setFailoverTimeout')) $('setFailoverTimeout').value = Math.max(3, Math.min(30, Number(appState.failover?.timeoutSec) || 6));
-    if ($('setFailoverMode')) $('setFailoverMode').value = appState.failover?.mode || 'animated';
-    if ($('setNoiseClean')) $('setNoiseClean').checked = appState.audio.noiseClean !== false;
-    const gate = appState.audio.noiseGate ?? 8;
-    if ($('setNoiseGate')) $('setNoiseGate').value = gate;
-    if ($('setNoiseGateVal')) $('setNoiseGateVal').textContent = `${gate}%`;
-    if ($('setVoicePreset')) $('setVoicePreset').value = appState.audio.voicePreset || 'podcast';
-    const mv = appState.audio.micVol ?? 100;
-    if ($('setMicVol')) $('setMicVol').value = mv;
-    if ($('setMicVolVal')) $('setMicVolVal').textContent = `${mv}%`;
-    if ($('setDucking')) $('setDucking').checked = appState.audio.ducking !== false;
     const picked = pickMimeType();
     const p = currentProfile();
     if ($('setCodecInfo')) {
       $('setCodecInfo').textContent = `Active output: ${p.width}×${p.height} @ ${p.fps}fps (${Math.round(p.videoBps / 1000)} kbps) • Encoder: ${(picked.codec || 'vp8').toUpperCase()}. Chrome/Edge/Brave give sharper H.264/VP9 than Firefox VP8.`;
-    }
-    const pill = $('setGateStatePill');
-    if (pill) {
-      pill.textContent = (typeof noiseGateStatus === 'string' ? noiseGateStatus : 'bypass').toUpperCase();
-      pill.style.color = noiseGateStatus === 'open' ? '#34d399' : noiseGateStatus === 'closed' ? '#fbbf24' : '#94a3b8';
     }
   };
   const openModal = () => { syncFromState(); modal.classList.remove('hidden'); };
@@ -8215,7 +8196,6 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.classList.contains('hidden')) closeModal(); });
   document.querySelectorAll('[data-set-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.setTab)));
 
-  // Output bindings
   $('setQualityMode')?.addEventListener('change', (e) => {
     appState.qualityMode = e.target.value;
     if ($('qualityModeSelect')) $('qualityModeSelect').value = e.target.value;
@@ -8236,8 +8216,6 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     if ($('autoRecordToggle')) $('autoRecordToggle').checked = e.target.checked;
     saveState();
   });
-
-  // Network & Delay bindings
   $('setStreamDelay')?.addEventListener('input', (e) => {
     appState.streamDelaySec = Math.max(0, Math.min(15, Number(e.target.value) || 0));
     if ($('setStreamDelayVal')) $('setStreamDelayVal').textContent = `${appState.streamDelaySec}s`;
@@ -8246,48 +8224,6 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   $('setReconnectDelay')?.addEventListener('change', (e) => {
     appState.reconnectDelaySec = Math.max(1, Math.min(15, Number(e.target.value) || 3));
     e.target.value = appState.reconnectDelaySec;
-    saveState();
-  });
-  $('setFailoverTimeout')?.addEventListener('change', (e) => {
-    appState.failover.timeoutSec = Math.max(3, Math.min(30, Number(e.target.value) || 6));
-    e.target.value = appState.failover.timeoutSec;
-    if ($('failoverTimeoutInput')) $('failoverTimeoutInput').value = appState.failover.timeoutSec;
-    saveState();
-  });
-  $('setFailoverMode')?.addEventListener('change', (e) => {
-    appState.failover.mode = e.target.value;
-    if ($('failoverModeSelect')) $('failoverModeSelect').value = e.target.value;
-    saveState();
-  });
-
-  // Sound & Noise Gate bindings
-  $('setNoiseClean')?.addEventListener('change', (e) => {
-    appState.audio.noiseClean = e.target.checked;
-    if ($('noiseCleanToggle')) $('noiseCleanToggle').checked = e.target.checked;
-    applyNoiseFilterPreset(); saveState();
-  });
-  $('setNoiseGate')?.addEventListener('input', (e) => {
-    appState.audio.noiseGate = Number(e.target.value);
-    if ($('setNoiseGateVal')) $('setNoiseGateVal').textContent = `${appState.audio.noiseGate}%`;
-    if ($('noiseGateSlider')) $('noiseGateSlider').value = appState.audio.noiseGate;
-    if ($('noiseGateVal')) $('noiseGateVal').textContent = `${appState.audio.noiseGate}%`;
-    saveState();
-  });
-  $('setVoicePreset')?.addEventListener('change', (e) => {
-    appState.audio.voicePreset = e.target.value;
-    if ($('voicePresetSelect')) $('voicePresetSelect').value = e.target.value;
-    applyNoiseFilterPreset(); saveState();
-  });
-  $('setMicVol')?.addEventListener('input', (e) => {
-    appState.audio.micVol = Number(e.target.value);
-    if ($('setMicVolVal')) $('setMicVolVal').textContent = `${appState.audio.micVol}%`;
-    if ($('micVolSlider')) $('micVolSlider').value = appState.audio.micVol;
-    if (media.micGain) media.micGain.gain.value = appState.audio.micMuted ? 0 : appState.audio.micVol / 100;
-    saveState();
-  });
-  $('setDucking')?.addEventListener('change', (e) => {
-    appState.audio.ducking = e.target.checked;
-    if ($('bgmDuckToggle')) $('bgmDuckToggle').checked = e.target.checked;
     saveState();
   });
 })();
