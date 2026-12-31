@@ -523,6 +523,68 @@ function drawVoiceWaveBorder(x, y, w, h, accent, level, style, shape = 'rect', i
         ctx.fill();
       }
     }
+  } else if (style === 'inward_bars') {
+    // Glowing equalizer bars shooting INWARD from all 4 borders (or radially inward on Circle!)
+    ctx.save();
+    applyShapeClip(ctx, x, y, w, h, shape);
+    ctx.strokeStyle = accent;
+    ctx.fillStyle = accent;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 10 + intensity * 12;
+    ctx.lineCap = 'round';
+    if (shape === 'circle') {
+      const r = Math.min(w, h) / 2 - 2;
+      const count = 32;
+      const maxLen = Math.max(10, r * 0.34);
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2;
+        const amp = (0.3 + Math.abs(Math.sin(t * 0.17 + i * 0.72)) * 0.7) * intensity;
+        const len = 5 + amp * maxLen;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        ctx.lineTo(cx + Math.cos(a) * (r - len), cy + Math.sin(a) * (r - len));
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+      }
+    } else {
+      const pad = 4;
+      const hCount = Math.max(10, Math.floor(w / 16));
+      const vCount = Math.max(6, Math.floor(h / 16));
+      const bw = 4;
+      const maxH = Math.max(10, Math.min(44, h * 0.28));
+      const maxW = Math.max(10, Math.min(44, w * 0.22));
+      // Top & Bottom borders pointing INWARD
+      for (let i = 0; i < hCount; i++) {
+        const bx = x + 10 + (i / Math.max(1, hCount - 1)) * (w - 20);
+        const ampT = (0.28 + Math.abs(Math.sin(t * 0.18 + i * 0.68)) * 0.72) * intensity;
+        const ampB = (0.28 + Math.abs(Math.sin(t * 0.16 + i * 0.74 + 1.4)) * 0.72) * intensity;
+        const lT = 4 + ampT * maxH;
+        const lB = 4 + ampB * maxH;
+        ctx.globalAlpha = 0.55 + ampT * 0.45;
+        ctx.fillRect(bx - bw / 2, y + pad, bw, lT);
+        ctx.globalAlpha = 0.55 + ampB * 0.45;
+        ctx.fillRect(bx - bw / 2, y + h - pad - lB, bw, lB);
+      }
+      // Left & Right borders pointing INWARD
+      for (let i = 0; i < vCount; i++) {
+        const by = y + 10 + (i / Math.max(1, vCount - 1)) * (h - 20);
+        const ampL = (0.28 + Math.abs(Math.sin(t * 0.17 + i * 0.8 + 0.7)) * 0.72) * intensity;
+        const ampR = (0.28 + Math.abs(Math.sin(t * 0.19 + i * 0.65 + 2.1)) * 0.72) * intensity;
+        const lL = 4 + ampL * maxW;
+        const lR = 4 + ampR * maxW;
+        ctx.globalAlpha = 0.55 + ampL * 0.45;
+        ctx.fillRect(x + pad, by - bw / 2, lL, bw);
+        ctx.globalAlpha = 0.55 + ampR * 0.45;
+        ctx.fillRect(x + w - pad - lR, by - bw / 2, lR, bw);
+      }
+    }
+    ctx.restore();
+    // Crisp glowing border frame on top
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.5 + intensity * 3;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 10;
+    strokeShapeOutline(ctx, x, y, w, h, shape);
   } else if (style === 'bars') {
     const barCount = 18;
     const bw = Math.max(4, Math.floor((w - 28) / barCount) - 3);
@@ -3426,6 +3488,7 @@ function renderInspector() {
     addColor('Accent / Wave Color', p.borderColor || '#6366f1', (v) => { p.borderColor = v; });
     addSlider('Border Width', Number(p.borderWidth) || 0, 0, 20, 1, 'px', (v) => { p.borderWidth = v; });
     addSelect('Voice Wave (Speaks Only)', p.waveStyle || 'spin_neon', [
+      ['inward_bars', 'Inward Border Bars'],
       ['spin_neon', 'Spinning Dual Neon'],
       ['radial_eq', 'Spinning Radial EQ'],
       ['vinyl_ring', 'Spinning Rainbow Halo'],
