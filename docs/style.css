@@ -1269,11 +1269,12 @@ input:focus, select:focus { border-color: var(--accent); }
 .sched-actions .btn-xs { padding: 2px 6px; font-size: 0.64rem; }
 #schedDateInput { color-scheme: dark; background: rgba(7, 11, 20, 0.85); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; }
 .code-box { white-space: pre-wrap; word-break: break-word; font-size: 0.78rem; line-height: 1.5; }
-.transport-bar { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 5px 8px; overflow: hidden; }
-.transport-bar .control-group { gap: 3px; min-width: 0; }
-.transport-bar .btn-xs { padding: 3px 6px; font-size: 0.68rem; }
-.transport-bar .select-xs { width: auto !important; min-width: 54px; padding: 3px 4px; font-size: 0.68rem; }
-.transport-bar .mini-stat { font-size: 0.66rem; }
+.transport-bar { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 5px 6px; overflow-x: auto; scrollbar-width: none; }
+.transport-bar .control-group { gap: 2px; min-width: 0; }
+.transport-bar .btn-xs { padding: 3px 4px; font-size: 0.64rem; gap: 3px; }
+.transport-bar .btn-xs svg { width: 11px; height: 11px; }
+.transport-bar .select-xs { width: auto !important; min-width: 44px; padding: 2px 2px; font-size: 0.64rem; }
+.transport-bar .mini-stat { font-size: 0.64rem; }
 @media (max-width: 1320px) {
   #qualityText { display: none; }
 }

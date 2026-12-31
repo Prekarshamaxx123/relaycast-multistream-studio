@@ -85,12 +85,14 @@
         return { name: 'Guest Camera', x: 920, y: 120, w: 320, h: 180, props: { label: 'GUEST', borderColor: '#22c55e', borderWidth: 3, shape: 'rounded' } };
       case 'website':
         return { name: 'Website URL', x: 80, y: 80, w: 480, h: 270, props: { url: '', interactive: false, zoom: 100, blendBg: 'normal', borderColor: '#38bdf8', borderWidth: 2, shape: 'rounded', chromaEnabled: false, chromaColor: '#00ff00', chromaSimilarity: 85, chromaSmoothness: 24 } };
+      case 'mic':
+        return { name: 'Microphone', x: 32, y: 472, w: 180, h: 96, props: { showVisual: true, showLabel: true, avatarText: 'MIC', shape: 'rounded', borderColor: '#22c55e', borderWidth: 2, waveStyle: 'radial_eq', waveOffset: 0, waveSensitivity: 1.8 } };
       default:
         return null;
     }
   }
 
-  const EXTRA_TYPES = ['clock', 'slideshow', 'visualizer', 'blurbox', 'badge', 'livepill', 'progress', 'codebox', 'stopwatch', 'shape', 'qr', 'guest', 'website'];
+  const EXTRA_TYPES = ['clock', 'slideshow', 'visualizer', 'blurbox', 'badge', 'livepill', 'progress', 'codebox', 'stopwatch', 'shape', 'qr', 'guest', 'website', 'mic'];
   function isExtraType(type) { return EXTRA_TYPES.includes(type); }
 
   function renderExtraSource(ctx, s, helpers) {
@@ -495,6 +497,47 @@
         ctx.stroke();
         ctx.restore();
       }
+      return true;
+    }
+
+    if (s.type === 'mic') {
+      if (p.showVisual === false) return true;
+      const micOn = !!helpers.micActive;
+      const micMuted = !!helpers.micMuted;
+      const accent = micMuted ? '#ef4444' : (micOn ? (p.borderColor || '#22c55e') : '#64748b');
+      const level = helpers.getDisplayVoiceLevel ? helpers.getDisplayVoiceLevel() : 0;
+      const shape = p.shape || 'rounded';
+      const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+      ctx.save();
+      ctx.fillStyle = 'rgba(10, 14, 26, 0.88)';
+      rrect(ctx, s.x, s.y, s.w, s.h, shape === 'rect' ? 0 : shape === 'circle' ? Math.min(s.w, s.h) / 2 : 14);
+      ctx.fill();
+      ctx.strokeStyle = accent; ctx.lineWidth = Math.max(1.5, Number(p.borderWidth) || 2); ctx.stroke();
+      // Draw real voice wave around/inside mic badge when speaking
+      if (p.waveStyle && p.waveStyle !== 'off' && helpers.drawVoiceWaveBorder) {
+        helpers.drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, p.waveStyle, shape, true, Math.max(16, Math.min(s.w, s.h) * 0.28), p.waveOffset ?? 0, p.waveSensitivity ?? 1.8);
+      }
+      // Crisp vector mic icon inside center circle
+      const r = Math.max(16, Math.min(s.w, s.h) * 0.25);
+      ctx.beginPath(); ctx.arc(cx, cy - (p.showLabel !== false ? 8 : 0), r, 0, Math.PI * 2);
+      ctx.fillStyle = accent; ctx.globalAlpha = micOn && !micMuted ? 0.95 : 0.35; ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+      const my = cy - (p.showLabel !== false ? 8 : 0);
+      ctx.beginPath(); ctx.roundRect(cx - 4.5, my - 9, 9, 13, 4.5); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, my - 1, 7.5, 0, Math.PI); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx, my + 6.5); ctx.lineTo(cx, my + 10); ctx.stroke();
+      if (micMuted) {
+        ctx.strokeStyle = '#fca5a5'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(cx - 9, my - 9); ctx.lineTo(cx + 9, my + 9); ctx.stroke();
+      }
+      if (p.showLabel !== false) {
+        ctx.fillStyle = micMuted ? '#fca5a5' : (micOn ? '#f8fafc' : '#94a3b8');
+        ctx.font = '700 11px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+        ctx.fillText(micMuted ? 'MIC MUTED' : (micOn ? (p.avatarText || 'MIC LIVE') : 'MIC OFF'), cx, s.y + s.h - 7, s.w - 14);
+      }
+      ctx.restore();
       return true;
     }
 

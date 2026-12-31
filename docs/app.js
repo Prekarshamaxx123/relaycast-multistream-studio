@@ -39,6 +39,7 @@ const PROFILES = [
 // Crisp inline SVG icons (zero emojis)
 const ICONS = {
   camera: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>',
   screen: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
   image: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
   video: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>',
@@ -141,6 +142,7 @@ function createDefaultScenes() {
         { id: 'src_bg', type: 'color', name: 'Backdrop', x: 0, y: 0, w: 1280, h: 720, opacity: 100, rotation: 0, visible: true, locked: true, props: { color: '#0f172a' } },
         { id: 'src_screen', type: 'screen', name: 'Screen Share', x: 0, y: 0, w: 1280, h: 720, opacity: 100, rotation: 0, visible: true, locked: false, props: {} },
         { id: 'src_cam', type: 'camera', name: 'Camera PiP', x: 936, y: 400, w: 316, h: 178, opacity: 100, rotation: 0, visible: true, locked: false, props: { borderColor: '#6366f1', borderWidth: 3 } },
+        { id: 'src_mic', type: 'mic', name: 'Microphone', x: 32, y: 470, w: 150, h: 88, opacity: 100, rotation: 0, visible: true, locked: false, props: { showVisual: true, showLabel: true, avatarText: 'MIC LIVE', shape: 'rounded', borderColor: '#22c55e', borderWidth: 2, waveStyle: 'radial_eq', waveOffset: 0, waveSensitivity: 1.8 } },
         { id: 'src_lt', type: 'lowerthird', name: 'Lower-Third', x: 0, y: 580, w: 1280, h: 140, opacity: 100, rotation: 0, visible: true, locked: false, props: { title: 'Live with RelayCast', subtitle: '@yourchannel', ticker: 'Streaming live to multiple platforms via RelayCast', accent: '#6366f1' } },
       ],
     },
@@ -2678,6 +2680,10 @@ function renderSource(s, isExportFrame) {
     window.RelayCastExtraSources.renderExtraSource(ctx, s, {
       tickerOffset,
       sampleSpectrumBins,
+      getDisplayVoiceLevel,
+      drawVoiceWaveBorder,
+      micActive: hasActiveMic(),
+      micMuted: !!appState.audio?.micMuted,
       baseW: BASE_W,
       baseH: BASE_H,
       isExportFrame,
@@ -4126,7 +4132,12 @@ function renderInspector() {
     addSlider('Border Width', Number(p.borderWidth) || 0, 0, 20, 1, 'px', (v) => { p.borderWidth = v; });
     addColor('Border Color', p.borderColor || '#6366f1', (v) => { p.borderColor = v; });
   } else if (s.type === 'camera') {
-    addSection('Camera Frame & Voice Wave');
+    addSection('Camera (Video Only)');
+    const camNote = document.createElement('p');
+    camNote.className = 'muted tiny';
+    camNote.style.margin = '0 0 6px';
+    camNote.textContent = 'Video only — use the separate Microphone source for audio & voice waves.';
+    dyn.appendChild(camNote);
     addSelect('Frame Shape', p.shape || 'rounded', shapeOptions, (v) => { p.shape = v; });
     addColor('Accent / Wave Color', p.borderColor || '#6366f1', (v) => { p.borderColor = v; });
     addSlider('Border Width', Number(p.borderWidth) || 0, 0, 20, 1, 'px', (v) => { p.borderWidth = v; });
@@ -4549,6 +4560,62 @@ function renderInspector() {
     dyn.appendChild(capBtn);
     addSelect('Iframe BG Blend', p.blendBg || 'normal', [['normal', 'Normal'], ['screen', 'Remove Black BG (Screen)'], ['multiply', 'Remove White BG (Multiply)']], (v) => { p.blendBg = v; });
     addChromaBlock('Enable Green Screen (Chroma)');
+  } else if (s.type === 'mic') {
+    addSection('Microphone (Audio Only)');
+    const mRow = document.createElement('div');
+    mRow.className = 'row-gap'; mRow.style.marginBottom = '6px';
+    const isOn = hasActiveMic();
+    mRow.innerHTML = `<button type="button" class="btn btn-xs ${isOn ? 'btn-danger-ghost' : 'btn-primary'}" id="srcMicStartBtn" style="flex:1;">${isOn ? 'Stop Mic' : 'Start Mic'}</button><button type="button" class="btn btn-xs btn-ghost" id="srcMicMuteBtn" style="flex:1;">${appState.audio.micMuted ? 'Unmute' : 'Mute'}</button>`;
+    mRow.querySelector('#srcMicStartBtn').addEventListener('click', async () => { await toggleMicCapture(false); renderInspector(); });
+    mRow.querySelector('#srcMicMuteBtn').addEventListener('click', () => { appState.audio.micMuted = !appState.audio.micMuted; applyAudioUi(); saveState(); renderInspector(); });
+    dyn.appendChild(mRow);
+    const devSel = addSelect('Input Device', appState.audio.micDeviceId || '', [['', 'Default Microphone']], async (v) => {
+      appState.audio.micDeviceId = v;
+      if ($('micDeviceSelect')) $('micDeviceSelect').value = v;
+      saveState();
+      if (hasActiveMic()) await toggleMicCapture(true);
+    });
+    if (navigator.mediaDevices?.enumerateDevices) {
+      navigator.mediaDevices.enumerateDevices().then((devs) => {
+        const mics = devs.filter((d) => d.kind === 'audioinput');
+        devSel.innerHTML = ['<option value="">Default Microphone</option>']
+          .concat(mics.map((m, i) => `<option value="${escapeHtml(m.deviceId)}" ${m.deviceId === appState.audio.micDeviceId ? 'selected' : ''}>${escapeHtml(m.label || `Microphone ${i + 1}`)}</option>`))
+          .join('');
+      }).catch(() => {});
+    }
+    addSlider('Mic Volume %', Number(appState.audio.micVol ?? 100), 0, 150, 1, '%', (v) => { appState.audio.micVol = v; applyAudioUi(); });
+    addCheck('Remove BG Noise & Hum', appState.audio.noiseClean !== false, (v) => { appState.audio.noiseClean = v; if ($('noiseCleanToggle')) $('noiseCleanToggle').checked = v; applyVoiceFilterParams(); });
+
+    addSection('On-Canvas Mic Visual & Wave');
+    addCheck('Show Visual Badge on Canvas', p.showVisual !== false, (v) => { p.showVisual = v; });
+    addCheck('Show Status Label', p.showLabel !== false, (v) => { p.showLabel = v; });
+    addField('Custom Label', `<input type="text" maxlength="16" value="${escapeHtml(p.avatarText || 'MIC LIVE')}" />`).addEventListener('input', (e) => { p.avatarText = e.target.value; saveState(); });
+    addSelect('Frame Shape', p.shape || 'rounded', shapeOptions, (v) => { p.shape = v; });
+    addColor('Active / Wave Color', p.borderColor || '#22c55e', (v) => { p.borderColor = v; });
+    addSlider('Border Width', Number(p.borderWidth ?? 2), 0, 16, 1, 'px', (v) => { p.borderWidth = v; });
+    addSelect('Voice Wave (Speaks Only)', p.waveStyle || 'radial_eq', [
+      ...(window.RelayCastWaves?.EXTRA_WAVE_OPTIONS || []),
+      ['inward_bars', 'Inward Border Bars'],
+      ['spin_neon', 'Spinning Dual Neon'],
+      ['radial_eq', 'Spinning Radial EQ'],
+      ['vinyl_ring', 'Spinning Rainbow Halo'],
+      ['liquid_blob', 'Liquid Morph Wave'],
+      ['radar_sweep', 'Radar Sonar Sweep'],
+      ['orbital', 'Orbital Satellites'],
+      ['soundwave', 'Oscilloscope Wave'],
+      ['bars', 'Equalizer Bars'],
+      ['rainbow', 'RGB Rainbow Border'],
+      ['brackets', 'Cyber Corner Brackets'],
+      ['ring', 'Glowing Ring Wave'],
+      ['off', 'Off'],
+    ], (v) => { p.waveStyle = v; waveTestUntil = Date.now() + 2500; });
+    const testMicWaveBtn = document.createElement('button');
+    testMicWaveBtn.type = 'button'; testMicWaveBtn.className = 'btn btn-xs btn-primary full'; testMicWaveBtn.style.marginBottom = '6px';
+    testMicWaveBtn.textContent = 'Test Wave Animation (3s)';
+    testMicWaveBtn.addEventListener('click', () => { waveTestUntil = Date.now() + 3000; showToast('Testing mic voice wave...', 'info'); });
+    dyn.appendChild(testMicWaveBtn);
+    addSlider('Wave Border Offset (In / Out)', Number(p.waveOffset ?? 0), -40, 40, 1, 'px', (v) => { p.waveOffset = v; waveTestUntil = Date.now() + 2000; });
+    addSlider('Wave Sensitivity (Soft Voice)', Number(p.waveSensitivity ?? 1.8), 0.5, 4.5, 0.1, 'x', (v) => { p.waveSensitivity = v; });
   }
 
   // UNIVERSAL SOURCE TOOLS (Align, Copy/Paste Style, Group, Blend Mode, Shadow/Glow, Entrance Anim)
