@@ -15,7 +15,7 @@
   <link rel="canonical" href="https://prekarshamaxx123.github.io/relaycast-multistream-studio/" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23fff'/%3E%3C/svg%3E" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=20261231ci" />
+  <link rel="stylesheet" href="style.css?v=20261231cj" />
 </head>
 <body>
   <!-- TOP NAVIGATION BAR -->
@@ -1369,7 +1369,7 @@
             </label>
           </div>
         </div>
-        <form id="addDestForm" class="dest-form">
+        <form id="addDestForm" class="dest-form" autocomplete="off">
           <label class="field"><span>Platform</span>
             <select id="destPreset">
               <option value="youtube">YouTube Live</option>
@@ -1380,9 +1380,9 @@
               <option value="custom">Custom RTMP / RTMPS</option>
             </select>
           </label>
-          <label class="field"><span>Name</span><input type="text" id="destName" placeholder="My Channel" required /></label>
-          <label class="field"><span>Server URL</span><input type="text" id="destServer" value="rtmp://a.rtmp.youtube.com/live2" required /></label>
-          <label class="field"><span>Stream Key</span><input type="password" id="destKey" placeholder="Paste stream key" required /></label>
+          <label class="field"><span>Name</span><input type="text" id="destName" placeholder="My Channel" autocomplete="off" data-lpignore="true" data-1p-ignore required /></label>
+          <label class="field"><span>Server URL</span><input type="text" id="destServer" value="rtmp://a.rtmp.youtube.com/live2" autocomplete="off" required /></label>
+          <label class="field"><span>Stream Key</span><input type="password" id="destKey" placeholder="Paste stream key" autocomplete="new-password" data-lpignore="true" data-1p-ignore required /></label>
           <div class="form-actions"><button type="submit" class="btn btn-primary">Add Platform</button></div>
         </form>
         <div id="destinationsList" class="dest-list"></div>
@@ -1623,13 +1623,13 @@ ALLOWED_ORIGINS=https://prekarshamaxx123.github.io bash install.sh</pre>
   <div id="mediaSink" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="js/storage-backup.js?v=20261231ci"></script>
-  <script src="js/health-remote.js?v=20261231ci"></script>
-  <script src="js/streamer-overlays.js?v=20261231ci"></script>
-  <script src="js/pro-broadcast.js?v=20261231ci"></script>
-  <script src="js/extra-sources.js?v=20261231ci"></script>
-  <script src="js/voice-waves.js?v=20261231ci"></script>
-  <script src="js/schedule.js?v=20261231ci"></script>
-  <script src="app.js?v=20261231ci"></script>
+  <script src="js/storage-backup.js?v=20261231cj"></script>
+  <script src="js/health-remote.js?v=20261231cj"></script>
+  <script src="js/streamer-overlays.js?v=20261231cj"></script>
+  <script src="js/pro-broadcast.js?v=20261231cj"></script>
+  <script src="js/extra-sources.js?v=20261231cj"></script>
+  <script src="js/voice-waves.js?v=20261231cj"></script>
+  <script src="js/schedule.js?v=20261231cj"></script>
+  <script src="app.js?v=20261231cj"></script>
 </body>
 </html>
