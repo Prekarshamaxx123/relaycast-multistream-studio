@@ -563,6 +563,7 @@ async function renderVideoLibrary() {
   box.innerHTML = '';
   try {
     const items = await listVideoEntries();
+    renderMediaSlots(items);
     if (!items.length) {
       box.innerHTML = '<div class="muted tiny">No local videos, photos, or GIFs uploaded yet.</div>';
       return;
@@ -634,7 +635,6 @@ async function renderVideoLibrary() {
       renderVideoLibrary();
       showToast('Local media deleted.', 'info');
     }));
-    renderMediaSlots(items);
   } catch (err) {
     box.innerHTML = `<div class="muted tiny">Storage error: ${escapeHtml(err.message)}</div>`;
   }
