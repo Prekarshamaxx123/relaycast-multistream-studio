@@ -3133,8 +3133,9 @@ function renderStage() {
         if (trStyle === 'slide') {
           pCtx.translate((1 - transitionAlpha) * BASE_W, 0);
         } else if (trStyle === 'zoom') {
-          const z = 0.85 + transitionAlpha * 0.15;
-          pCtx.globalAlpha = transitionAlpha;
+          const ease = 1 - Math.pow(1 - transitionAlpha, 3);
+          const z = 0.85 + ease * 0.15;
+          pCtx.globalAlpha = ease;
           pCtx.translate(BASE_W / 2, BASE_H / 2);
           pCtx.scale(z, z);
           pCtx.translate(-BASE_W / 2, -BASE_H / 2);
@@ -4278,6 +4279,55 @@ function renderInspector() {
     dyn.appendChild(w);
     return input;
   };
+  const addZoomControl = (label, value, onChange, min = 25, max = 300) => {
+    const w = document.createElement('div');
+    w.className = 'field';
+    const valSpan = document.createElement('span');
+    valSpan.className = 'field-val';
+    const clamp = (n) => Math.max(min, Math.min(max, Math.round(Number(n) || 100)));
+    let curVal = clamp(value);
+    valSpan.textContent = `${curVal}%`;
+    const head = document.createElement('div');
+    head.className = 'field-head';
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = label;
+    head.appendChild(nameSpan);
+    head.appendChild(valSpan);
+    const range = document.createElement('input');
+    range.type = 'range';
+    range.min = String(min); range.max = String(max); range.step = '1'; range.value = String(curVal);
+    const row = document.createElement('div');
+    row.className = 'zoom-ctrl-row';
+    const minus = document.createElement('button');
+    minus.type = 'button'; minus.className = 'btn btn-xs btn-ghost'; minus.textContent = '−'; minus.title = 'Zoom Out 1% (Shift+Click: 5%)';
+    const num = document.createElement('input');
+    num.type = 'number'; num.min = String(min); num.max = String(max); num.step = '1'; num.value = String(curVal);
+    const plus = document.createElement('button');
+    plus.type = 'button'; plus.className = 'btn btn-xs btn-ghost'; plus.textContent = '+'; plus.title = 'Zoom In 1% (Shift+Click: 5%)';
+    const reset = document.createElement('button');
+    reset.type = 'button'; reset.className = 'btn btn-xs btn-ghost'; reset.textContent = '100%'; reset.style.marginLeft = 'auto';
+    const apply = (next) => {
+      curVal = clamp(next);
+      range.value = String(curVal);
+      num.value = String(curVal);
+      valSpan.textContent = `${curVal}%`;
+      onChange(curVal);
+      saveState();
+    };
+    range.addEventListener('input', () => apply(range.value));
+    num.addEventListener('input', () => {
+      if (num.value === '') return;
+      const n = Number(num.value);
+      if (Number.isFinite(n)) apply(n);
+    });
+    minus.addEventListener('click', (e) => apply(curVal - (e.shiftKey ? 5 : 1)));
+    plus.addEventListener('click', (e) => apply(curVal + (e.shiftKey ? 5 : 1)));
+    reset.addEventListener('click', () => apply(100));
+    row.appendChild(minus); row.appendChild(num); row.appendChild(plus); row.appendChild(reset);
+    w.appendChild(head); w.appendChild(range); w.appendChild(row);
+    dyn.appendChild(w);
+    return { apply };
+  };
   const addCheck = (label, checked, onChange) => {
     const row = document.createElement('label');
     row.className = 'checkbox-row';
@@ -4682,6 +4732,7 @@ function renderInspector() {
     openBtn.textContent = 'Open URL in New Tab';
     openBtn.addEventListener('click', () => { if (p.url && isSafeHttpUrl(p.url)) window.open(p.url, '_blank', 'noopener,noreferrer'); else showToast('Only http/https URLs can open in a new tab.', 'info'); });
     dyn.appendChild(openBtn);
+    addZoomControl('Zoom % (Smooth 1% Step)', Number(p.zoom ?? 100), (v) => { p.zoom = v; });
     addSelect('Frame Shape', p.shape || 'rounded', shapeOptions, (v) => { p.shape = v; });
     addSlider('Border Width', Number(p.borderWidth) || 2, 1, 16, 1, 'px', (v) => { p.borderWidth = v; });
     addColor('Frame / Accent Color', p.accent || '#6366f1', (v) => { p.accent = v; });
@@ -4826,7 +4877,7 @@ function renderInspector() {
     });
     dyn.appendChild(wRow);
     addCheck('Interactive Mode (Click Website)', !!p.interactive, (v) => { p.interactive = v; });
-    addSlider('Zoom %', Number(p.zoom ?? 100), 40, 200, 5, '%', (v) => { p.zoom = v; });
+    addZoomControl('Zoom % (Smooth 1% Step)', Number(p.zoom ?? 100), (v) => { p.zoom = v; });
     addSelect('Frame Shape', p.shape || 'rounded', shapeOptions, (v) => { p.shape = v; });
     addSlider('Border Width', Number(p.borderWidth ?? 2), 0, 16, 1, 'px', (v) => { p.borderWidth = v; });
     addColor('Border Color', p.borderColor || '#38bdf8', (v) => { p.borderColor = v; });
@@ -6646,7 +6697,7 @@ function syncWebsiteIframes() {
         websiteFrameEls.set(s.id, entry);
       }
       const wrap = entry.wrap;
-      const zoom = Math.max(0.4, Math.min(2, (Number(p.zoom) || 100) / 100));
+      const zoom = Math.max(0.25, Math.min(3, (Number(p.zoom) || 100) / 100));
       wrap.style.left = `${(s.x / BASE_W) * 100}%`;
       wrap.style.top = `${(s.y / BASE_H) * 100}%`;
       wrap.style.width = `${(s.w / BASE_W) * 100}%`;
