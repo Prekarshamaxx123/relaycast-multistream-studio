@@ -152,6 +152,7 @@ const state = {
   bitrateKbpsIn: 0,
   lastByteSample: { time: Date.now(), bytes: 0 },
   videoCodecHint: 'h264',
+  quality: { width: 1280, height: 720, fps: 30, videoKbps: 3500 },
   failover: {
     mode: 'animated', // 'animated' | 'pulse_radar' | 'cyber_grid' | 'wave_eq' | 'glitch_tv' | 'countdown_dot' | 'slate' | 'bars' | 'black' | 'video'
     text: 'Reconnecting... Please wait',
@@ -712,18 +713,33 @@ function spawnBrowserFeeder() {
   stopBrowserFeeder();
   if (!state.active || state.failover.manual) return;
 
+  const q = state.quality || { width: 1280, height: 720, fps: 30, videoKbps: 3500 };
+  const outW = Math.max(640, Math.min(1920, (parseInt(q.width, 10) || 1280) & ~1));
+  const outH = Math.max(360, Math.min(1920, (parseInt(q.height, 10) || 720) & ~1));
+  const outFps = Math.max(15, Math.min(60, parseInt(q.fps, 10) || 30));
+  const outKbps = Math.max(500, Math.min(6500, parseInt(q.videoKbps, 10) || 3500));
+  const maxKbps = Math.round(outKbps * 1.15);
+  const bufKbps = outKbps * 2;
+  const gop = outFps * 2;
+
   const args = [
     '-loglevel', 'warning',
     '-fflags', '+genpts+nobuffer',
     '-i', 'pipe:0',
+    '-vf', `scale=${outW}:${outH}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p`,
     '-c:v', 'libx264',
-    '-preset', 'ultrafast',
+    '-preset', 'veryfast',
+    '-profile:v', 'high',
+    '-level', '4.1',
     '-tune', 'zerolatency',
+    '-b:v', `${outKbps}k`,
+    '-maxrate', `${maxKbps}k`,
+    '-bufsize', `${bufKbps}k`,
     '-pix_fmt', 'yuv420p',
-    '-s', '1280x720',
-    '-r', '30',
-    '-g', '60',
-    '-keyint_min', '60',
+    '-r', String(outFps),
+    '-g', String(gop),
+    '-keyint_min', String(gop),
+    '-sc_threshold', '0',
     '-c:a', 'aac',
     '-ar', '44100',
     '-ac', '2',
@@ -1121,6 +1137,13 @@ const server = http.createServer(async (req, res) => {
       state.active = true;
       state.mode = mode;
       state.videoCodecHint = codecHint;
+      const rq = body.quality || {};
+      state.quality = {
+        width: Math.max(640, Math.min(1920, (parseInt(rq.width, 10) || 1280) & ~1)),
+        height: Math.max(360, Math.min(1920, (parseInt(rq.height, 10) || 720) & ~1)),
+        fps: Math.max(15, Math.min(60, parseInt(rq.fps, 10) || 30)),
+        videoKbps: Math.max(500, Math.min(6500, Math.round((parseInt(rq.videoBps, 10) || 3_500_000) / 1000))),
+      };
       state.streamStartedAt = Date.now();
       state.bytesIn = 0;
       state.lastByteSample = { time: Date.now(), bytes: 0 };
