@@ -6730,9 +6730,9 @@ function startRecorderOnWs(mime) {
     if (delayMs > 0 || live.ws.readyState !== WebSocket.OPEN) {
       live.delayQueue.push({ data: ev.data, ts: Date.now() });
       live.delayQueueBytes = (live.delayQueueBytes || 0) + ev.data.size;
-      // Cap buffer at ~48 MB so long disconnects don't crash the tab
-      while (live.delayQueueBytes > 48 * 1024 * 1024 && live.delayQueue.length > 1) {
-        const dropped = live.delayQueue.shift();
+      // Cap buffer at ~48 MB while preserving the WebM init header chunk if possible
+      while (live.delayQueueBytes > 48 * 1024 * 1024 && live.delayQueue.length > 2) {
+        const dropped = live.delayQueue.splice(1, 1)[0];
         live.delayQueueBytes = Math.max(0, live.delayQueueBytes - dropped.data.size);
       }
       if (live.ws.readyState === WebSocket.OPEN) flushDelayQueue();
@@ -6810,6 +6810,8 @@ async function goLive() {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         live.stageCaptureStream = await tryCaptureStageWithHtml(currentProfile().fps);
       }
+      // Set live.active = true BEFORE starting MediaRecorder so the crucial first WebM EBML header chunk is NEVER dropped!
+      live.active = true;
       await connectBrowserIngestWs(chosen.mime);
     }
     if (appState.autoRecordOnLive && !localRec) {
