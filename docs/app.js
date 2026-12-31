@@ -199,6 +199,135 @@ let currentFailoverCount = 0;
 let showSafeGrid = false;
 let snapGuideX = false;
 let snapGuideY = false;
+let smoothMicLevel = 0;
+let micFreqData = null;
+
+function sampleMicLevel() {
+  if (!media.analyser || appState.audio.micMuted) {
+    smoothMicLevel *= 0.85;
+    return smoothMicLevel;
+  }
+  if (!micFreqData) micFreqData = new Uint8Array(media.analyser.frequencyBinCount);
+  media.analyser.getByteFrequencyData(micFreqData);
+  let sum = 0;
+  for (let i = 0; i < micFreqData.length; i++) sum += micFreqData[i];
+  const raw = Math.min(1, (sum / micFreqData.length) / 95);
+  smoothMicLevel = raw > smoothMicLevel ? raw * 0.65 + smoothMicLevel * 0.35 : smoothMicLevel * 0.84 + raw * 0.16;
+  return smoothMicLevel;
+}
+
+const chromaCanvas = document.createElement('canvas');
+const chromaCtx = chromaCanvas.getContext('2d', { willReadFrequently: true });
+function parseHexRgb(hex) {
+  const clean = String(hex || '#00ff00').replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const n = parseInt(full, 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+function getChromaKeyedCanvas(video, keyHex = '#00ff00', similarity = 85, smoothness = 24) {
+  const vw = video.videoWidth || 640;
+  const vh = video.videoHeight || 360;
+  const scale = Math.min(1, 640 / vw);
+  const tw = Math.max(16, Math.round(vw * scale));
+  const th = Math.max(16, Math.round(vh * scale));
+  if (chromaCanvas.width !== tw || chromaCanvas.height !== th) {
+    chromaCanvas.width = tw; chromaCanvas.height = th;
+  }
+  chromaCtx.drawImage(video, 0, 0, tw, th);
+  const img = chromaCtx.getImageData(0, 0, tw, th);
+  const d = img.data;
+  const key = parseHexRgb(keyHex);
+  const sim = Number(similarity) || 85;
+  const sm = Math.max(1, Number(smoothness) || 24);
+  for (let i = 0; i < d.length; i += 4) {
+    const dr = d[i] - key.r, dg = d[i + 1] - key.g, db = d[i + 2] - key.b;
+    const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+    if (dist < sim) d[i + 3] = 0;
+    else if (dist < sim + sm) d[i + 3] = Math.round(((dist - sim) / sm) * 255);
+  }
+  chromaCtx.putImageData(img, 0, 0);
+  return chromaCanvas;
+}
+
+function drawVoiceWaveBorder(x, y, w, h, accent, level, style) {
+  if (style === 'off') return;
+  const intensity = Math.max(0.08, level);
+  ctx.save();
+  if (style === 'bars') {
+    const barCount = 18;
+    const bw = Math.max(4, Math.floor((w - 24) / barCount) - 3);
+    const totalW = barCount * (bw + 3);
+    const startX = x + (w - totalW) / 2;
+    const baseY = y + h - 8;
+    for (let i = 0; i < barCount; i++) {
+      const wave = Math.abs(Math.sin(tickerOffset * 0.08 + i * 0.65));
+      const bh = Math.max(3, Math.round((6 + wave * 34) * (0.25 + intensity * 1.15)));
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.45 + intensity * 0.55;
+      ctx.fillRect(startX + i * (bw + 3), baseY - bh, bw, bh);
+    }
+  } else {
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.5 + intensity * 8;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 8 + intensity * 26;
+    ctx.globalAlpha = 0.5 + intensity * 0.5;
+    ctx.strokeRect(x, y, w, h);
+    if (style === 'ring' && level > 0.06) {
+      const expand = 4 + intensity * 12;
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = (1 - intensity * 0.35) * 0.45;
+      ctx.strokeRect(x - expand, y - expand, w + expand * 2, h + expand * 2);
+    }
+  }
+  ctx.restore();
+}
+
+function drawAvatarFallback(s, p, level) {
+  const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+  const accent = p.borderColor || '#6366f1';
+  const radius = Math.max(24, Math.min(s.w, s.h) * 0.28);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+  ctx.fillRect(s.x, s.y, s.w, s.h);
+  const style = p.waveStyle || 'ring';
+  if (style !== 'off') {
+    for (let ring = 0; ring < 2; ring++) {
+      const pulse = Math.sin(tickerOffset * 0.07 + ring * 1.8) * 0.5 + 0.5;
+      const rr = radius + 8 + ring * 12 + level * (26 + ring * 14) + pulse * 4;
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+      ctx.strokeStyle = accent; ctx.lineWidth = 2 + level * 4;
+      ctx.globalAlpha = Math.max(0.12, (0.28 + level * 0.6) - ring * 0.14);
+      ctx.stroke(); ctx.restore();
+    }
+  }
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.clip();
+  const avImg = p.avatarSrc ? getImage(p.avatarSrc) : null;
+  if (avImg && avImg.complete && avImg.naturalWidth > 0) {
+    ctx.drawImage(avImg, cx - radius, cy - radius, radius * 2, radius * 2);
+  } else {
+    ctx.fillStyle = accent;
+    ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 ${Math.round(radius * 0.72)}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText((p.avatarText || 'RC').trim().slice(0, 3).toUpperCase(), cx, cy + 1);
+  }
+  ctx.restore();
+  ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.strokeStyle = level > 0.06 ? accent : 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 3; ctx.stroke();
+  if (style === 'bars' || level > 0.05) {
+    drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, style === 'bars' ? 'bars' : 'pulse');
+  }
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '500 13px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(level > 0.06 ? 'Speaking...' : s.name, cx, Math.min(s.y + s.h - 14, cy + radius + 24));
+  ctx.textAlign = 'left';
+}
 
 function saveState() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appState)); } catch (_) {}
@@ -849,25 +978,24 @@ function renderSource(s, isExportFrame) {
     ctx.fillStyle = p.color || '#0f172a';
     ctx.fillRect(s.x, s.y, s.w, s.h);
   } else if (s.type === 'camera') {
+    const level = sampleMicLevel();
+    const accent = p.borderColor || '#6366f1';
     if (media.camStream && media.camVideo.readyState >= 2) {
-      drawCover(media.camVideo, s.x, s.y, s.w, s.h);
-      if (p.borderWidth > 0) {
-        ctx.strokeStyle = p.borderColor || '#6366f1';
+      if (p.chromaEnabled) {
+        const keyed = getChromaKeyedCanvas(media.camVideo, p.chromaColor || '#00ff00', p.chromaSimilarity ?? 85, p.chromaSmoothness ?? 24);
+        ctx.drawImage(keyed, s.x, s.y, s.w, s.h);
+      } else {
+        drawCover(media.camVideo, s.x, s.y, s.w, s.h);
+      }
+      if (p.waveStyle && p.waveStyle !== 'off') {
+        drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, p.waveStyle);
+      } else if (p.borderWidth > 0) {
+        ctx.strokeStyle = accent;
         ctx.lineWidth = p.borderWidth;
         ctx.strokeRect(s.x, s.y, s.w, s.h);
       }
-    } else if (!isExportFrame) {
-      ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
-      ctx.fillRect(s.x, s.y, s.w, s.h);
-      ctx.strokeStyle = p.borderColor || '#6366f1';
-      ctx.setLineDash([8, 6]);
-      ctx.strokeRect(s.x, s.y, s.w, s.h);
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '600 17px Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(s.name, cx, cy + 5);
-      ctx.textAlign = 'left';
+    } else {
+      drawAvatarFallback(s, p, level);
     }
   } else if (s.type === 'screen') {
     if (media.screenStream && media.screenVideo.readyState >= 2) {
@@ -888,7 +1016,10 @@ function renderSource(s, isExportFrame) {
   } else if (s.type === 'video') {
     const v = getVideoPlayer(s);
     if (v && v.readyState >= 2 && v.videoWidth > 0) {
-      if (p.fit === 'contain') {
+      if (p.chromaEnabled) {
+        const keyed = getChromaKeyedCanvas(v, p.chromaColor || '#00ff00', p.chromaSimilarity ?? 85, p.chromaSmoothness ?? 24);
+        ctx.drawImage(keyed, s.x, s.y, s.w, s.h);
+      } else if (p.fit === 'contain') {
         const vr = v.videoWidth / v.videoHeight, tr = s.w / s.h;
         let dw = s.w, dh = s.h, dx = s.x, dy = s.y;
         if (vr > tr) { dh = s.w / vr; dy = s.y + (s.h - dh) / 2; }
@@ -1593,76 +1724,101 @@ function renderInspector() {
   } else if (s.type === 'color') {
     addField('Fill Color', `<input type="color" value="${escapeHtml(p.color || '#0f172a')}" />`).addEventListener('input', (e) => { p.color = e.target.value; saveState(); });
   } else if (s.type === 'camera') {
-    addField('Border Color', `<input type="color" value="${escapeHtml(p.borderColor || '#6366f1')}" />`).addEventListener('input', (e) => { p.borderColor = e.target.value; saveState(); });
+    addField('Accent / Wave Color', `<input type="color" value="${escapeHtml(p.borderColor || '#6366f1')}" />`).addEventListener('input', (e) => { p.borderColor = e.target.value; saveState(); });
     addField('Border Width', `<input type="number" min="0" max="20" value="${Number(p.borderWidth) || 0}" />`).addEventListener('input', (e) => { p.borderWidth = Number(e.target.value); saveState(); });
+    const wWrap = document.createElement('label');
+    wWrap.className = 'field';
+    wWrap.innerHTML = `<span>Voice Wave Style</span><select>
+      <option value="ring" ${(p.waveStyle || 'ring') === 'ring' ? 'selected' : ''}>Glowing Ring Wave</option>
+      <option value="bars" ${p.waveStyle === 'bars' ? 'selected' : ''}>Equalizer Bars</option>
+      <option value="pulse" ${p.waveStyle === 'pulse' ? 'selected' : ''}>Pulse Border</option>
+      <option value="off" ${p.waveStyle === 'off' ? 'selected' : ''}>Off</option>
+    </select>`;
+    wWrap.querySelector('select').addEventListener('change', (e) => { p.waveStyle = e.target.value; saveState(); });
+    dyn.appendChild(wWrap);
+    addField('Avatar Initials (Cam Off)', `<input type="text" maxlength="3" value="${escapeHtml(p.avatarText || 'RC')}" />`).addEventListener('input', (e) => { p.avatarText = e.target.value; saveState(); });
+    const avBtn = document.createElement('label');
+    avBtn.className = 'btn btn-xs btn-ghost file-btn full';
+    avBtn.innerHTML = 'Upload Profile Logo (Cam Off)<input type="file" accept="image/*" hidden />';
+    avBtn.querySelector('input').addEventListener('change', (e) => {
+      const f = e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      if (f.size > 1_000_000) return showToast('Avatar image must be under 1 MB.', 'warn');
+      const r = new FileReader();
+      r.onload = () => { p.avatarSrc = String(r.result); saveState(); showToast('Profile logo updated!', 'ok'); };
+      r.readAsDataURL(f);
+    });
+    dyn.appendChild(avBtn);
+    const ck = document.createElement('label');
+    ck.className = 'checkbox-row mt-sm';
+    ck.innerHTML = `<input type="checkbox" ${p.chromaEnabled ? 'checked' : ''} /><span>Green Screen (Remove BG)</span>`;
+    ck.querySelector('input').addEventListener('change', (e) => { p.chromaEnabled = e.target.checked; saveState(); });
+    dyn.appendChild(ck);
+    addField('Key Color (Green/Blue)', `<input type="color" value="${escapeHtml(p.chromaColor || '#00ff00')}" />`).addEventListener('input', (e) => { p.chromaColor = e.target.value; saveState(); });
+    addField('Similarity (10-180)', `<input type="number" min="10" max="180" value="${Number(p.chromaSimilarity ?? 85)}" />`).addEventListener('input', (e) => { p.chromaSimilarity = Number(e.target.value); saveState(); });
+    addField('Smoothness (1-80)', `<input type="number" min="1" max="80" value="${Number(p.chromaSmoothness ?? 24)}" />`).addEventListener('input', (e) => { p.chromaSmoothness = Number(e.target.value); saveState(); });
   } else if (s.type === 'video') {
-    const v = getVideoPlayer(s);
-    if (v && v.readyState >= 2 && v.videoWidth > 0) {
-      if (p.fit === 'contain') {
-        const vr = v.videoWidth / v.videoHeight, tr = s.w / s.h;
-        let dw = s.w, dh = s.h, dx = s.x, dy = s.y;
-        if (vr > tr) { dh = s.w / vr; dy = s.y + (s.h - dh) / 2; }
-        else { dw = s.h * vr; dx = s.x + (s.w - dw) / 2; }
-        ctx.drawImage(v, dx, dy, dw, dh);
-      } else {
-        drawCover(v, s.x, s.y, s.w, s.h);
-      }
-    } else if (!isExportFrame) {
-      ctx.fillStyle = 'rgba(30,41,59,0.65)';
-      ctx.fillRect(s.x, s.y, s.w, s.h);
-      ctx.strokeStyle = '#6366f1';
-      ctx.setLineDash([8, 6]);
-      ctx.strokeRect(s.x, s.y, s.w, s.h);
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '600 17px Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(p.videoId ? `Loading ${s.name}...` : 'No video selected', cx, cy + 5);
-      ctx.textAlign = 'left';
-    }
+    const ctrl = document.createElement('div');
+    ctrl.className = 'row-gap wrap mt-sm';
+    ctrl.innerHTML = `
+      <button class="btn btn-xs btn-primary" id="vidPlayPauseBtn">Play / Pause</button>
+      <button class="btn btn-xs btn-ghost" id="vidRestartBtn">Restart</button>
+      <button class="btn btn-xs btn-ghost" id="vidMuteBtn">${p.muted !== false ? 'Unmute' : 'Mute'}</button>
+    `;
+    dyn.appendChild(ctrl);
+    ctrl.querySelector('#vidPlayPauseBtn').addEventListener('click', () => {
+      const v = videoPlayerCache.get(p.videoId);
+      if (!v) return;
+      if (v.paused) v.play().catch(() => {}); else v.pause();
+    });
+    ctrl.querySelector('#vidRestartBtn').addEventListener('click', () => {
+      const v = videoPlayerCache.get(p.videoId);
+      if (v) { v.currentTime = 0; v.play().catch(() => {}); }
+    });
+    ctrl.querySelector('#vidMuteBtn').addEventListener('click', (e) => {
+      p.muted = p.muted === false ? true : false;
+      const v = videoPlayerCache.get(p.videoId);
+      if (v) v.muted = p.muted;
+      e.target.textContent = p.muted ? 'Unmute' : 'Mute';
+      saveState();
+    });
+    const loopLabel = document.createElement('label');
+    loopLabel.className = 'checkbox-row mt-sm';
+    loopLabel.innerHTML = `<input type="checkbox" ${p.loop !== false ? 'checked' : ''} /><span>Loop Video</span>`;
+    loopLabel.querySelector('input').addEventListener('change', (e) => {
+      p.loop = e.target.checked;
+      const v = videoPlayerCache.get(p.videoId);
+      if (v) v.loop = p.loop;
+      saveState();
+    });
+    dyn.appendChild(loopLabel);
+    const fitWrap = document.createElement('label');
+    fitWrap.className = 'field';
+    fitWrap.innerHTML = `<span>Scale Mode</span><select><option value="cover" ${p.fit !== 'contain' ? 'selected' : ''}>Cover (Fill)</option><option value="contain" ${p.fit === 'contain' ? 'selected' : ''}>Contain (Fit)</option></select>`;
+    fitWrap.querySelector('select').addEventListener('change', (e) => { p.fit = e.target.value; saveState(); });
+    dyn.appendChild(fitWrap);
+    const ck = document.createElement('label');
+    ck.className = 'checkbox-row mt-sm';
+    ck.innerHTML = `<input type="checkbox" ${p.chromaEnabled ? 'checked' : ''} /><span>Green Screen (Remove BG)</span>`;
+    ck.querySelector('input').addEventListener('change', (e) => { p.chromaEnabled = e.target.checked; saveState(); });
+    dyn.appendChild(ck);
+    addField('Key Color (Green/Blue)', `<input type="color" value="${escapeHtml(p.chromaColor || '#00ff00')}" />`).addEventListener('input', (e) => { p.chromaColor = e.target.value; saveState(); });
+    addField('Similarity (10-180)', `<input type="number" min="10" max="180" value="${Number(p.chromaSimilarity ?? 85)}" />`).addEventListener('input', (e) => { p.chromaSimilarity = Number(e.target.value); saveState(); });
+    addField('Smoothness (1-80)', `<input type="number" min="1" max="80" value="${Number(p.chromaSmoothness ?? 24)}" />`).addEventListener('input', (e) => { p.chromaSmoothness = Number(e.target.value); saveState(); });
   } else if (s.type === 'title') {
-    const bg = p.bgColor || 'rgba(11, 14, 20, 0.84)';
-    const accent = p.accent || '#6366f1';
-    const titleSize = Number(p.titleSize) || 32;
-    const subSize = Number(p.subSize) || 18;
-    if (bg !== 'transparent') {
-      ctx.fillStyle = bg;
-      ctx.fillRect(s.x, s.y, s.w, s.h);
-    }
-    ctx.fillStyle = accent;
-    ctx.fillRect(s.x, s.y, 7, s.h);
-    ctx.textBaseline = 'middle';
-    const hasSub = !!(p.subtitle && p.subtitle.trim());
-    ctx.fillStyle = p.color || '#f8fafc';
-    ctx.font = `700 ${titleSize}px Inter, system-ui, sans-serif`;
-    ctx.fillText(p.title || 'Title Banner', s.x + 22, hasSub ? s.y + s.h * 0.38 : s.y + s.h * 0.5, s.w - 34);
-    if (hasSub) {
-      ctx.fillStyle = p.subColor || '#a5b4fc';
-      ctx.font = `500 ${subSize}px Inter, system-ui, sans-serif`;
-      ctx.fillText(p.subtitle, s.x + 22, s.y + s.h * 0.72, s.w - 34);
-    }
-    ctx.textBaseline = 'alphabetic';
+    addField('Title Text', `<input type="text" value="${escapeHtml(p.title || '')}" />`).addEventListener('input', (e) => { p.title = e.target.value; saveState(); });
+    addField('Subtitle Text', `<input type="text" value="${escapeHtml(p.subtitle || '')}" />`).addEventListener('input', (e) => { p.subtitle = e.target.value; saveState(); });
+    addField('Title Font Size', `<input type="number" min="14" max="120" value="${Number(p.titleSize) || 30}" />`).addEventListener('input', (e) => { p.titleSize = Number(e.target.value); saveState(); });
+    addField('Subtitle Font Size', `<input type="number" min="12" max="72" value="${Number(p.subSize) || 17}" />`).addEventListener('input', (e) => { p.subSize = Number(e.target.value); saveState(); });
+    addField('Title Color', `<input type="color" value="${escapeHtml(p.color || '#f8fafc')}" />`).addEventListener('input', (e) => { p.color = e.target.value; saveState(); });
+    addField('Accent Color', `<input type="color" value="${escapeHtml(p.accent || '#6366f1')}" />`).addEventListener('input', (e) => { p.accent = e.target.value; saveState(); });
+    addField('Background (CSS)', `<input type="text" value="${escapeHtml(p.bgColor || 'rgba(11,14,20,0.85)')}" />`).addEventListener('input', (e) => { p.bgColor = e.target.value; saveState(); });
   } else if (s.type === 'ticker') {
-    const bg = p.bgColor || 'rgba(11, 14, 20, 0.92)';
-    const fontSize = Number(p.fontSize) || 20;
-    const speed = Number(p.speed) || 1.8;
-    ctx.fillStyle = bg;
-    ctx.fillRect(s.x, s.y, s.w, s.h);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(s.x, s.y, s.w, s.h);
-    ctx.clip();
-    ctx.fillStyle = p.color || '#f1f5f9';
-    ctx.font = `500 ${fontSize}px Inter, system-ui, sans-serif`;
-    ctx.textBaseline = 'middle';
-    const chunk = `${p.text || 'Scrolling ticker message'}     |     `;
-    const tw = Math.max(120, ctx.measureText(chunk).width);
-    const offset = (tickerOffset * speed) % tw;
-    for (let x = s.x - offset; x < s.x + s.w; x += tw) {
-      ctx.fillText(chunk, x, s.y + s.h / 2);
-    }
-    ctx.textBaseline = 'alphabetic';
-    ctx.restore();
+    addField('Ticker Text', `<input type="text" value="${escapeHtml(p.text || '')}" />`).addEventListener('input', (e) => { p.text = e.target.value; saveState(); });
+    addField('Font Size', `<input type="number" min="12" max="72" value="${Number(p.fontSize) || 20}" />`).addEventListener('input', (e) => { p.fontSize = Number(e.target.value); saveState(); });
+    addField('Scroll Speed', `<input type="number" min="0.4" max="8" step="0.2" value="${Number(p.speed) || 1.8}" />`).addEventListener('input', (e) => { p.speed = Number(e.target.value); saveState(); });
+    addField('Text Color', `<input type="color" value="${escapeHtml(p.color || '#f1f5f9')}" />`).addEventListener('input', (e) => { p.color = e.target.value; saveState(); });
+    addField('Background (CSS)', `<input type="text" value="${escapeHtml(p.bgColor || 'rgba(11,14,20,0.92)')}" />`).addEventListener('input', (e) => { p.bgColor = e.target.value; saveState(); });
   } else if (s.type === 'image') {
     addField('Image URL', `<input type="url" value="${escapeHtml((p.src || '').startsWith('data:') ? '' : (p.src || ''))}" placeholder="https://.../logo.png" />`).addEventListener('change', (e) => {
       if (!e.target.value || isSafeHttpUrl(e.target.value)) { p.src = e.target.value; saveState(); }
