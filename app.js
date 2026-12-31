@@ -765,27 +765,55 @@ function parseHexRgb(hex) {
 function getChromaKeyedCanvas(mediaEl, keyHex = '#00ff00', similarity = 85, smoothness = 24) {
   const vw = mediaEl.videoWidth || mediaEl.naturalWidth || 1280;
   const vh = mediaEl.videoHeight || mediaEl.naturalHeight || 720;
-  const scale = Math.min(1, 1920 / vw);
+  const scale = Math.min(1, 960 / vw);
   const tw = Math.max(16, Math.round(vw * scale));
   const th = Math.max(16, Math.round(vh * scale));
   if (chromaCanvas.width !== tw || chromaCanvas.height !== th) {
     chromaCanvas.width = tw; chromaCanvas.height = th;
   }
-  chromaCtx.clearRect(0, 0, tw, th);
-  chromaCtx.drawImage(mediaEl, 0, 0, tw, th);
-  const img = chromaCtx.getImageData(0, 0, tw, th);
-  const d = img.data;
-  const key = parseHexRgb(keyHex);
-  const sim = Number(similarity) || 85;
-  const sm = Math.max(1, Number(smoothness) || 24);
-  for (let i = 0; i < d.length; i += 4) {
-    const dr = d[i] - key.r, dg = d[i + 1] - key.g, db = d[i + 2] - key.b;
-    const dist = Math.sqrt(dr * dr + dg * dg + db * db);
-    if (dist < sim) d[i + 3] = 0;
-    else if (dist < sim + sm) d[i + 3] = Math.round(((dist - sim) / sm) * 255);
+  try {
+    chromaCtx.clearRect(0, 0, tw, th);
+    chromaCtx.drawImage(mediaEl, 0, 0, tw, th);
+    const img = chromaCtx.getImageData(0, 0, tw, th);
+    const d = img.data;
+    const key = parseHexRgb(keyHex);
+    const kr = key.r, kg = key.g, kb = key.b;
+    const sim = Number(similarity) || 85;
+    const sm = Math.max(1, Number(smoothness) || 24);
+    const simSq = sim * sim;
+    const outer = sim + sm;
+    const outerSq = outer * outer;
+    for (let i = 0; i < d.length; i += 4) {
+      const dr = d[i] - kr, dg = d[i + 1] - kg, db = d[i + 2] - kb;
+      const distSq = dr * dr + dg * dg + db * db;
+      if (distSq < simSq) d[i + 3] = 0;
+      else if (distSq < outerSq) d[i + 3] = Math.round(((Math.sqrt(distSq) - sim) / sm) * 255);
+    }
+    chromaCtx.putImageData(img, 0, 0);
+    return chromaCanvas;
+  } catch (_) {
+    // CORS-tainted media: return raw element instead of crashing the entire render loop
+    return mediaEl;
   }
-  chromaCtx.putImageData(img, 0, 0);
-  return chromaCanvas;
+}
+
+function drawFitted(el, x, y, w, h, fit = 'cover') {
+  const ew = el.videoWidth || el.naturalWidth || el.width || w;
+  const eh = el.videoHeight || el.naturalHeight || el.height || h;
+  if (!ew || !eh) return;
+  if (fit === 'stretch') { ctx.drawImage(el, x, y, w, h); return; }
+  const vr = ew / eh, tr = w / h;
+  if (fit === 'contain') {
+    let dw = w, dh = h, dx = x, dy = y;
+    if (vr > tr) { dh = w / vr; dy = y + (h - dh) / 2; }
+    else { dw = h * vr; dx = x + (w - dw) / 2; }
+    ctx.drawImage(el, dx, dy, dw, dh);
+    return;
+  }
+  let sx = 0, sy = 0, sw = ew, sh = eh;
+  if (vr > tr) { sw = sh * tr; sx = (ew - sw) / 2; }
+  else { sh = sw / tr; sy = (eh - sh) / 2; }
+  ctx.drawImage(el, sx, sy, sw, sh, x, y, w, h);
 }
 
 function getDisplayVoiceLevel() {
@@ -2741,7 +2769,7 @@ function renderSource(s, isExportFrame) {
       applyShapeClip(ctx, s.x, s.y, s.w, s.h, shape);
       if (p.chromaEnabled) {
         const keyed = getChromaKeyedCanvas(media.camVideo, p.chromaColor || '#00ff00', p.chromaSimilarity ?? 85, p.chromaSmoothness ?? 24);
-        ctx.drawImage(keyed, s.x, s.y, s.w, s.h);
+        drawFitted(keyed, s.x, s.y, s.w, s.h, 'cover');
       } else {
         drawCover(media.camVideo, s.x, s.y, s.w, s.h);
       }
@@ -2773,7 +2801,7 @@ function renderSource(s, isExportFrame) {
       applyShapeClip(ctx, s.x, s.y, s.w, s.h, shape);
       if (p.chromaEnabled) {
         const keyed = getChromaKeyedCanvas(media.screenVideo, p.chromaColor || '#00ff00', p.chromaSimilarity ?? 85, p.chromaSmoothness ?? 24);
-        ctx.drawImage(keyed, s.x, s.y, s.w, s.h);
+        drawFitted(keyed, s.x, s.y, s.w, s.h, p.fit || 'contain');
       } else if ((p.fit || 'contain') === 'contain') {
         const vr = media.screenVideo.videoWidth / media.screenVideo.videoHeight, tr = s.w / s.h;
         let dw = s.w, dh = s.h, dx = s.x, dy = s.y;
@@ -2813,7 +2841,7 @@ function renderSource(s, isExportFrame) {
       applyShapeClip(ctx, s.x, s.y, s.w, s.h, shape);
       if (p.chromaEnabled) {
         const keyed = getChromaKeyedCanvas(v, p.chromaColor || '#00ff00', p.chromaSimilarity ?? 85, p.chromaSmoothness ?? 24);
-        ctx.drawImage(keyed, s.x, s.y, s.w, s.h);
+        drawFitted(keyed, s.x, s.y, s.w, s.h, p.fit || 'cover');
       } else if (p.fit === 'contain') {
         const vr = v.videoWidth / v.videoHeight, tr = s.w / s.h;
         let dw = s.w, dh = s.h, dx = s.x, dy = s.y;
@@ -3131,7 +3159,7 @@ function renderStage() {
     for (let i = 0; i < scForLayers.sources.length; i++) {
       const s = scForLayers.sources[i];
       if (!live.active && overlayCtx && firstIframeIdx >= 0 && i > firstIframeIdx) continue;
-      renderSource(s, live.active);
+      try { renderSource(s, live.active); } catch (_) {}
     }
   }
   if (live.active) {
@@ -3223,7 +3251,7 @@ function renderStage() {
       for (let i = firstIframeIdx + 1; i < scForLayers.sources.length; i++) {
         const s = scForLayers.sources[i];
         if (!s.visible || s.type === 'website' || s.type === 'widget') continue;
-        renderSource(s, false);
+        try { renderSource(s, false); } catch (_) {}
       }
       const sel = selectedSource();
       if (sel && sel.visible && sel.type !== 'website' && sel.type !== 'widget') {
@@ -3367,7 +3395,10 @@ function triggerViewerAlert(type = 'follow', title = 'New Follower!', subtitle =
 
 function renderSceneInto(targetCtx, targetCanvas, scene, isExport) {
   void targetCanvas;
-  if (scene.id === activeScene()?.id && !dragState && !previewFailover) {
+  // When preview is split across stageCanvas + stageOverlayCanvas (because of an iframe source),
+  // render ALL sources directly into programOffCtx so NO layer above the iframe is ever missing in Program/Output!
+  const hasSplitIframe = !live.active && scene.sources.some((s) => s.visible && (s.type === 'website' || s.type === 'widget') && !websiteTabStreams.has(s.id) && ((s.props?.localHtmlId && localHtmlCache.has(s.props.localHtmlId)) || (s.type === 'website' && s.props?.url && isSafeHttpUrl(s.props.url))));
+  if (scene.id === activeScene()?.id && !dragState && !previewFailover && !hasSplitIframe) {
     targetCtx.drawImage(canvas, 0, 0, BASE_W, BASE_H);
     return;
   }
@@ -3377,7 +3408,9 @@ function renderSceneInto(targetCtx, targetCanvas, scene, isExport) {
   programOffCtx.fillRect(0, 0, BASE_W, BASE_H);
   ctx = programOffCtx;
   try {
-    for (const s of scene.sources) renderSource(s, isExport);
+    for (const s of scene.sources) {
+      try { renderSource(s, isExport); } catch (_) {}
+    }
   } finally {
     ctx = origCtx;
   }
