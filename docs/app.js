@@ -4377,16 +4377,16 @@ function renderInspector() {
     const pickBtn = document.createElement('button');
     pickBtn.type = 'button';
     pickBtn.className = `btn btn-xs ${isPicking ? 'btn-danger-ghost' : 'btn-primary'} full`;
-    pickBtn.style.marginBottom = '6px';
-    pickBtn.textContent = isPicking ? 'Cancel Picking (Click Preview)' : (isIframeOnly && typeof window.EyeDropper === 'function' ? 'Pick Color (Screen EyeDropper)' : 'Pick Color from Preview');
+    pickBtn.style.marginBottom = '8px';
+    pickBtn.textContent = isPicking ? 'Cancel Picking (Click Preview)' : 'Pick Color from Preview';
     pickBtn.addEventListener('click', async () => {
       if (pickingChromaForSourceId === s.id) {
         setChromaPickingMode(null);
         renderInspector();
         return;
       }
-      // For un-captured Website/Widget iframes, canvas cannot read cross-origin iframe pixels —
-      // auto-launch the browser's native Screen EyeDropper so picking from 192.168.x.x / any site works immediately!
+      // On Website/Widget iframes (e.g. 192.168.x.x), canvas cannot read cross-origin iframe pixels —
+      // use the browser's native EyeDropper directly so "Pick Color from Preview" grabs the exact real pixel color!
       if (isIframeOnly && typeof window.EyeDropper === 'function') {
         try {
           const picked = await new window.EyeDropper().open();
@@ -4394,13 +4394,9 @@ function renderInspector() {
             p.chromaEnabled = true;
             p.chromaColor = picked.sRGBHex.toLowerCase();
             saveState(); renderInspector();
-            showToast(`Picked ${p.chromaColor}! Click "Capture Tab (True Green Screen)" to remove it live on stream.`, 'ok');
+            showToast(`Picked ${p.chromaColor}!`, 'ok');
           }
         } catch (_) {}
-        return;
-      }
-      if (isIframeOnly) {
-        showToast('Browsers block reading Website iframe pixels directly. Click "Capture Tab (True Green Screen)" first!', 'warn');
         return;
       }
       setChromaPickingMode(s.id);
@@ -4408,25 +4404,6 @@ function renderInspector() {
       showToast('Hover & click the background color on the preview (Esc to cancel).', 'info');
     });
     dyn.appendChild(pickBtn);
-    if (typeof window.EyeDropper === 'function') {
-      const edBtn = document.createElement('button');
-      edBtn.type = 'button';
-      edBtn.className = 'btn btn-xs btn-ghost full';
-      edBtn.style.marginBottom = '8px';
-      edBtn.textContent = 'Screen EyeDropper (Any Pixel)';
-      edBtn.addEventListener('click', async () => {
-        try {
-          const picked = await new window.EyeDropper().open();
-          if (picked?.sRGBHex) {
-            p.chromaEnabled = true;
-            p.chromaColor = picked.sRGBHex.toLowerCase();
-            saveState(); renderInspector();
-            showToast(`Picked ${p.chromaColor} — background removed!`, 'ok');
-          }
-        } catch (_) {}
-      });
-      dyn.appendChild(edBtn);
-    }
     addColor('Key Color', p.chromaColor || '#00ff00', (v) => { p.chromaColor = v; });
     addSlider('Similarity', Number(p.chromaSimilarity ?? 85), 10, 180, 1, '', (v) => { p.chromaSimilarity = v; });
     addSlider('Smoothness', Number(p.chromaSmoothness ?? 24), 1, 80, 1, '', (v) => { p.chromaSmoothness = v; });
@@ -4923,55 +4900,9 @@ function renderInspector() {
     addSlider('Border Width', Number(p.borderWidth ?? 2), 0, 16, 1, 'px', (v) => { p.borderWidth = v; });
     addColor('Border Color', p.borderColor || '#38bdf8', (v) => { p.borderColor = v; });
 
-    addSection('Green Screen / BG Removal');
-    const note = document.createElement('p');
-    note.className = 'muted tiny';
-    note.style.margin = '0 0 6px';
-    note.textContent = 'For real green-screen removal that viewers see LIVE (and sites blocking iframes), click Open Tab → Capture Tab below.';
-    dyn.appendChild(note);
-    const capBtn = document.createElement('button');
-    capBtn.type = 'button';
-    const isCap = websiteTabStreams.has(s.id);
-    capBtn.className = `btn btn-xs ${isCap ? 'btn-danger-ghost' : 'btn-primary'} full`;
-    capBtn.style.marginBottom = '6px';
-    capBtn.textContent = isCap ? 'Stop Tab Capture' : 'Capture Tab (True Green Screen)';
-    capBtn.addEventListener('click', async () => {
-      if (websiteTabStreams.has(s.id)) {
-        const old = websiteTabStreams.get(s.id);
-        try { old.stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
-        try { old.video.remove(); } catch (_) {}
-        websiteTabStreams.delete(s.id);
-        renderInspector();
-        showToast('Tab capture stopped.', 'info');
-        return;
-      }
-      if (!navigator.mediaDevices?.getDisplayMedia) return showToast('Tab capture unavailable in this browser.', 'err');
-      try {
-        const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: false });
-        const vTrack = stream.getVideoTracks()[0];
-        if (vTrack && 'contentHint' in vTrack) { try { vTrack.contentHint = 'detail'; } catch (_) {} }
-        const vid = document.createElement('video');
-        vid.muted = true; vid.playsInline = true; vid.autoplay = true;
-        vid.srcObject = stream;
-        ($('mediaSink') || document.body).appendChild(vid);
-        await vid.play().catch(() => {});
-        websiteTabStreams.set(s.id, { stream, video: vid });
-        p.chromaEnabled = true;
-        saveState();
-        vTrack.addEventListener('ended', () => {
-          websiteTabStreams.delete(s.id);
-          try { vid.remove(); } catch (_) {}
-          renderInspector();
-        });
-        renderInspector();
-        showToast('Tab captured! Green screen removal is now LIVE.', 'ok');
-      } catch (err) {
-        showToast(err.name === 'NotAllowedError' ? 'Capture cancelled.' : `Capture error: ${err.message}`, 'warn');
-      }
-    });
-    dyn.appendChild(capBtn);
-    addSelect('Iframe BG Blend', p.blendBg || 'normal', [['normal', 'Normal'], ['screen', 'Remove Black BG (Screen)'], ['multiply', 'Remove White BG (Multiply)']], (v) => { p.blendBg = v; });
-    addChromaBlock('Enable Green Screen (Chroma)');
+    addSection('Background Removal');
+    addSelect('BG Blend Mode', p.blendBg || 'normal', [['normal', 'Normal'], ['screen', 'Remove Black BG (Screen)'], ['multiply', 'Remove White BG (Multiply)']], (v) => { p.blendBg = v; });
+    addChromaBlock('Enable BG Color Remove (Chroma)');
   } else if (s.type === 'mic') {
     addSection('Microphone (Audio Only)');
     const mRow = document.createElement('div');
