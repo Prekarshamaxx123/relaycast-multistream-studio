@@ -477,6 +477,11 @@ function drawVoiceWaveBorder(x, y, w, h, accent, level, style, shape = 'rect', i
   const t = tickerOffset;
   ctx.save();
 
+  if (window.RelayCastWaves && window.RelayCastWaves.drawExtraVoiceWave(ctx, style, { wx, wy, ww, wh, cx, cy, accent, bins, intensity, t, off, isAvatar, avatarRadius, shape })) {
+    ctx.restore();
+    return;
+  }
+
   if (style === 'inward_bars') {
     ctx.save();
     applyShapeClip(ctx, wx, wy, ww, wh, shape);
@@ -4100,6 +4105,7 @@ function renderInspector() {
     addColor('Accent / Wave Color', p.borderColor || '#6366f1', (v) => { p.borderColor = v; });
     addSlider('Border Width', Number(p.borderWidth) || 0, 0, 20, 1, 'px', (v) => { p.borderWidth = v; });
     addSelect('Voice Wave (Speaks Only)', p.waveStyle || 'spin_neon', [
+      ...(window.RelayCastWaves?.EXTRA_WAVE_OPTIONS || []),
       ['inward_bars', 'Inward Border Bars'],
       ['spin_neon', 'Spinning Dual Neon'],
       ['radial_eq', 'Spinning Radial EQ'],
