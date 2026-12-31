@@ -963,9 +963,10 @@ function renderSource(s, isExportFrame) {
       ctx.restore();
     }
   } else if (s.type === 'widget' && !isExportFrame && appState.showWidgetFrames) {
-    ctx.fillStyle = 'rgba(99, 102, 241, 0.14)';
+    const accent = p.accent || '#6366f1';
+    ctx.fillStyle = hexToRgba(accent, 0.14);
     ctx.fillRect(s.x, s.y, s.w, s.h);
-    ctx.strokeStyle = '#a5b4fc';
+    ctx.strokeStyle = accent;
     ctx.lineWidth = 2;
     ctx.setLineDash([7, 5]);
     ctx.strokeRect(s.x, s.y, s.w, s.h);
@@ -1617,6 +1618,7 @@ function renderInspector() {
     addField('Widget URL', `<input type="url" value="${escapeHtml(p.url || '')}" placeholder="https://..." />`).addEventListener('change', (e) => {
       if (!e.target.value || isSafeHttpUrl(e.target.value)) { p.url = e.target.value; saveState(); }
     });
+    addField('Frame / Accent Color', `<input type="color" value="${escapeHtml(p.accent || '#6366f1')}" />`).addEventListener('input', (e) => { p.accent = e.target.value; saveState(); });
     addField('Custom CSS', `<input type="text" value="${escapeHtml(p.css || '')}" />`).addEventListener('input', (e) => { p.css = e.target.value; saveState(); });
   }
 }
@@ -1825,7 +1827,75 @@ function renderPlugins() {
   box.querySelectorAll('[data-del-plg]').forEach((b) => b.addEventListener('click', () => {
     appState.plugins = appState.plugins.filter((x) => x.id !== b.dataset.delPlg); saveState(); renderPlugins(); showToast('Plugin removed.', 'info');
   }));
+  renderStudioWidgetsList();
 }
+
+function renderStudioWidgetsList() {
+  const sbox = $('studioWidgetsList');
+  if (!sbox) return;
+  sbox.innerHTML = '';
+  if (!appState.plugins.length) {
+    sbox.innerHTML = '<div class="muted tiny">No saved widget URLs yet. Paste a Streamlabs or alerts URL above.</div>';
+    return;
+  }
+  for (const w of appState.plugins) {
+    const el = document.createElement('div');
+    el.className = 'dock-item';
+    el.innerHTML = `
+      <div class="dock-item-main">
+        ${ICONS.widget}
+        <span class="dock-item-title">${escapeHtml(w.name)}</span>
+      </div>
+      <div class="dock-item-actions">
+        <button class="btn btn-xs btn-primary" data-st-add="${w.id}">Add</button>
+        <button class="icon-btn" title="Delete" data-st-del="${w.id}">${ICONS.trash}</button>
+      </div>
+    `;
+    sbox.appendChild(el);
+  }
+  sbox.querySelectorAll('[data-st-add]').forEach((b) => b.addEventListener('click', () => {
+    const w = appState.plugins.find((x) => x.id === b.dataset.stAdd);
+    if (!w) return;
+    const s = createSourceByType('widget', { name: w.name, w: Number(w.w) || 480, h: Number(w.h) || 270, props: { url: w.url || '', css: w.css || '', accent: w.accent || '#6366f1' } });
+    activeScene().sources.push(s);
+    selectedSourceId = s.id;
+    saveState(); renderSources(); renderInspector(); openCategory('sources');
+    showToast(`Added "${w.name}" to scene!`, 'ok');
+  }));
+  sbox.querySelectorAll('[data-st-del]').forEach((b) => b.addEventListener('click', () => {
+    appState.plugins = appState.plugins.filter((x) => x.id !== b.dataset.stDel);
+    saveState(); renderPlugins(); showToast('Widget removed.', 'info');
+  }));
+}
+
+$('studioWidgetForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const rawUrl = $('stWidgetUrl').value.trim();
+  if (!isSafeHttpUrl(rawUrl)) return showToast('Widget URL must start with https:// or http://', 'warn');
+  const entry = {
+    id: uid('plg'),
+    name: $('stWidgetName').value.trim(),
+    type: 'browser_source',
+    url: rawUrl,
+    w: Math.max(50, Number($('stWidgetW').value) || 480),
+    h: Math.max(50, Number($('stWidgetH').value) || 270),
+    accent: $('stWidgetColor').value || '#6366f1',
+    css: '',
+    enabled: true,
+  };
+  appState.plugins.push(entry);
+  const s = createSourceByType('widget', {
+    name: entry.name, w: entry.w, h: entry.h,
+    props: { url: entry.url, css: '', accent: entry.accent },
+  });
+  activeScene().sources.push(s);
+  selectedSourceId = s.id;
+  saveState();
+  $('studioWidgetForm').reset();
+  $('stWidgetW').value = '480'; $('stWidgetH').value = '270'; $('stWidgetColor').value = '#6366f1';
+  renderPlugins(); renderSources(); renderInspector();
+  showToast(`Saved & added "${entry.name}"!`, 'ok');
+});
 $('pluginSearchInput').addEventListener('input', renderPlugins);
 $('pluginCancelEditBtn').addEventListener('click', () => {
   $('pluginForm').reset(); $('pluginEditId').value = ''; $('pluginSubmitBtn').textContent = 'Save'; $('pluginCancelEditBtn').classList.add('hidden');

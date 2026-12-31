@@ -15,7 +15,7 @@
   <link rel="canonical" href="https://prekarshamaxx123.github.io/relaycast-multistream-studio/" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23fff'/%3E%3C/svg%3E" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=20261231e" />
+  <link rel="stylesheet" href="style.css?v=20261231f" />
 </head>
 <body>
   <!-- TOP NAVIGATION BAR -->
@@ -196,6 +196,10 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
           <span>Edit</span>
         </button>
+        <button class="cat-btn" data-cat="widgets" title="Streamlabs &amp; Browser Widgets">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          <span>Widgets</span>
+        </button>
         <button class="cat-btn" data-cat="failover" title="Stream Quality &amp; Signal-Loss Failover">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <span>Failover</span>
@@ -336,6 +340,30 @@
               <button class="btn btn-xs btn-danger-ghost" id="propDeleteBtn">Delete</button>
             </div>
           </div>
+        </div>
+
+        <!-- CATEGORY: STREAMLABS / BROWSER WIDGETS (QUICK ADD IN STUDIO) -->
+        <div class="cat-pane" id="cat-widgets">
+          <div class="pane-head">
+            <h3>Widgets &amp; URLs</h3>
+            <span class="pane-sub">Streamlabs / Alerts</span>
+          </div>
+          <form id="studioWidgetForm" class="stack">
+            <label class="field"><span>Name</span><input type="text" id="stWidgetName" placeholder="Alerts Box" required /></label>
+            <label class="field"><span>Widget URL (https://)</span><input type="url" id="stWidgetUrl" placeholder="https://streamlabs.com/..." required /></label>
+            <div class="grid-2">
+              <label class="field"><span>Width</span><input type="number" id="stWidgetW" value="480" min="50" /></label>
+              <label class="field"><span>Height</span><input type="number" id="stWidgetH" value="270" min="50" /></label>
+            </div>
+            <label class="field"><span>Frame Accent Color</span><input type="color" id="stWidgetColor" value="#6366f1" /></label>
+            <button type="submit" class="btn btn-xs btn-primary full">Save &amp; Add to Scene</button>
+          </form>
+          <div class="divider"></div>
+          <div class="pane-head" style="border:none;padding:0;">
+            <h3>Saved Widgets</h3>
+            <button class="btn btn-xs btn-ghost" data-goto="obs">Manage All</button>
+          </div>
+          <div class="scroll-list" id="studioWidgetsList"></div>
         </div>
 
         <!-- CATEGORY: FAILOVER & STREAM STATS -->
@@ -637,6 +665,6 @@ ALLOWED_ORIGINS=https://prekarshamaxx123.github.io bash install.sh</pre>
   <div id="mediaSink" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=20261231e"></script>
+  <script src="app.js?v=20261231f"></script>
 </body>
 </html>
