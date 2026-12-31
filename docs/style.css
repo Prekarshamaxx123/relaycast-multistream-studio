@@ -1277,3 +1277,26 @@ input:focus, select:focus { border-color: var(--accent); }
 @media (max-width: 1320px) {
   #qualityText { display: none; }
 }
+
+/* Live Website URL iframe overlay host */
+.website-layer-host {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.website-embed-wrap {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  transform-origin: center center;
+}
+.website-embed-wrap.interactive { pointer-events: auto; }
+.website-embed-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  transform-origin: top left;
+}
