@@ -156,7 +156,7 @@ function createDefaultState() {
     scenes: createDefaultScenes(),
     activeSceneId: 'scene_main',
     themeId: 'indigo',
-    audio: { micMuted: false, micVol: 100, screenMuted: false, screenVol: 100, bgmVol: 45, bgmLoop: true, ducking: true, micWanted: false, micDeviceId: '' },
+    audio: { micMuted: false, micVol: 100, screenMuted: false, screenVol: 100, bgmVol: 45, bgmLoop: true, ducking: true, micWanted: false, micDeviceId: '', noiseClean: true, voicePreset: 'podcast', noiseGate: 8 },
     qualityMode: 'auto',
     streamMode: 'browser',
     showWidgetFrames: true,
@@ -691,18 +691,18 @@ function openMediaDb() {
   });
   return mediaDbPromise;
 }
-async function saveVideoBlob(file, customName = '') {
+async function saveVideoBlob(file, customName = '', forcedKind = null) {
   const db = await openMediaDb();
   const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name || '');
   const isAudio = (file.type || '').startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac)$/i.test(file.name || '');
   const isImg = !isGif && !isAudio && (file.type || '').startsWith('image/');
-  const kind = isAudio ? 'audio' : isGif ? 'gif' : isImg ? 'photo' : 'video';
+  const kind = forcedKind || (isAudio ? 'audio' : isGif ? 'gif' : isImg ? 'photo' : 'video');
   const entry = {
-    id: uid(kind === 'video' ? 'vid' : kind === 'audio' ? 'aud' : 'img'),
+    id: uid(kind === 'video' ? 'vid' : kind === 'sfx' ? 'sfx' : kind === 'audio' ? 'aud' : 'img'),
     name: (customName || file.name || 'Media Item').trim().slice(0, 48),
     kind,
     size: file.size || 0,
-    type: file.type || (kind === 'video' ? 'video/mp4' : kind === 'audio' ? 'audio/mpeg' : 'image/png'),
+    type: file.type || (kind === 'video' ? 'video/mp4' : (kind === 'audio' || kind === 'sfx') ? 'audio/mpeg' : 'image/png'),
     addedAt: Date.now(),
     blob: file,
   };
@@ -3309,10 +3309,37 @@ function connectAudioTrack(stream, kind) {
     if (media.micSourceNode) { try { media.micSourceNode.disconnect(); } catch (_) {} media.micSourceNode = null; }
     const src = media.audioCtx.createMediaStreamSource(stream);
     media.micSourceNode = src;
+
+    // Studio voice cleanup chain: High-pass (kills hum/rumble) -> Presence EQ -> Low-pass (kills hiss) -> Compressor -> Noise Gate
+    const highpass = media.audioCtx.createBiquadFilter();
+    highpass.type = 'highpass';
+    const presence = media.audioCtx.createBiquadFilter();
+    presence.type = 'peaking';
+    presence.frequency.value = 3000;
+    const lowpass = media.audioCtx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    const comp = media.audioCtx.createDynamicsCompressor();
+    comp.threshold.value = -24; comp.knee.value = 18; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.16;
+
     const gain = media.audioCtx.createGain();
     gain.gain.value = appState.audio.micMuted ? 0 : appState.audio.micVol / 100;
+    const gateGain = media.audioCtx.createGain();
+    gateGain.gain.value = 1;
+
+    media.micFilters = { highpass, presence, lowpass, comp, gateGain };
     media.micGain = gain;
-    src.connect(gain); gain.connect(media.analyser); gain.connect(media.audioDest);
+
+    // Raw analyser reads mic before gate so gate knows when user starts talking!
+    src.connect(media.analyser);
+    src.connect(highpass);
+    highpass.connect(presence);
+    presence.connect(lowpass);
+    lowpass.connect(comp);
+    comp.connect(gateGain);
+    gateGain.connect(gain);
+    gain.connect(media.audioDest);
+
+    applyNoiseFilterPreset();
     startAudioMeter();
   } else {
     const src = media.audioCtx.createMediaStreamSource(stream);
@@ -3323,6 +3350,44 @@ function connectAudioTrack(stream, kind) {
   }
   if (media.audioCtx.state === 'suspended') media.audioCtx.resume().catch(() => {});
 }
+
+function applyNoiseFilterPreset() {
+  const f = media.micFilters;
+  if (!f || !media.audioCtx) return;
+  const on = appState.audio.noiseClean !== false;
+  const preset = appState.audio.voicePreset || 'podcast';
+  if (!on) {
+    f.highpass.frequency.value = 10;
+    f.presence.gain.value = 0;
+    f.lowpass.frequency.value = 20000;
+  } else if (preset === 'strong') {
+    f.highpass.frequency.value = 150;
+    f.presence.gain.value = 4;
+    f.lowpass.frequency.value = 7800;
+  } else if (preset === 'natural') {
+    f.highpass.frequency.value = 75;
+    f.presence.gain.value = 1.5;
+    f.lowpass.frequency.value = 16000;
+  } else {
+    // podcast
+    f.highpass.frequency.value = 100;
+    f.presence.gain.value = 3;
+    f.lowpass.frequency.value = 11500;
+  }
+}
+
+// Live noise gate smoothly closes mic below threshold when Noise Cleaner is enabled
+setInterval(() => {
+  if (!media.micFilters?.gateGain || !media.audioCtx) return;
+  const gateGain = media.micFilters.gateGain;
+  if (appState.audio.noiseClean === false || (appState.audio.noiseGate ?? 8) <= 0) {
+    gateGain.gain.setTargetAtTime(1, media.audioCtx.currentTime, 0.04);
+    return;
+  }
+  const thresh = (appState.audio.noiseGate ?? 8) / 100;
+  const open = hasActiveMic() && smoothMicLevel >= thresh;
+  gateGain.gain.setTargetAtTime(open ? 1 : 0.04, media.audioCtx.currentTime, open ? 0.015 : 0.14);
+}, 50);
 
 function startAudioMeter() {
   if (media.meterRunning || !media.analyser) return;
@@ -3453,7 +3518,7 @@ async function renderBgmLibrary() {
   box.innerHTML = '';
   try {
     const all = await listVideoEntries();
-    const tracks = all.filter((x) => x.kind === 'audio' || (x.type || '').startsWith('audio/'));
+    const tracks = all.filter((x) => x.kind === 'audio' || ((x.type || '').startsWith('audio/') && x.kind !== 'sfx'));
     if (!tracks.length) {
       box.innerHTML = '<div class="muted tiny">No background music uploaded yet.</div>';
       return;
@@ -3594,15 +3659,96 @@ function playSfx(id) {
 }
 function renderSfxPads() {
   const grid = $('sfxPadsGrid');
-  if (!grid || grid.childElementCount) return;
-  SFX_PADS.forEach((pad) => {
-    const b = document.createElement('button');
-    b.className = 'preset-card';
-    b.innerHTML = `<strong>${escapeHtml(pad.label)}</strong>`;
-    b.addEventListener('click', () => playSfx(pad.id));
-    grid.appendChild(b);
-  });
+  if (grid && !grid.childElementCount) {
+    SFX_PADS.forEach((pad) => {
+      const b = document.createElement('button');
+      b.className = 'preset-card';
+      b.innerHTML = `<strong>${escapeHtml(pad.label)}</strong>`;
+      b.addEventListener('click', () => playSfx(pad.id));
+      grid.appendChild(b);
+    });
+  }
+  renderCustomSfxPads();
 }
+
+const sfxAudioCache = new Map();
+async function renderCustomSfxPads() {
+  const box = $('customSfxGrid');
+  if (!box) return;
+  box.innerHTML = '';
+  try {
+    const all = await listVideoEntries();
+    const items = all.filter((x) => x.kind === 'sfx');
+    for (const sfx of items) {
+      const card = document.createElement('div');
+      card.className = 'preset-card';
+      card.style.cursor = 'pointer';
+      card.innerHTML = `
+        <div class="row-gap space-between">
+          <strong style="font-size:0.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(sfx.name)}</strong>
+          <button class="icon-btn" title="Delete SFX" data-del-sfx="${sfx.id}">${ICONS.trash}</button>
+        </div>
+      `;
+      card.addEventListener('click', async (e) => {
+        if (e.target.closest('button')) return;
+        ensureAudioGraph();
+        if (media.audioCtx.state === 'suspended') await media.audioCtx.resume().catch(() => {});
+        let url = sfxAudioCache.get(sfx.id);
+        if (!url) {
+          const blob = await getVideoBlob(sfx.id);
+          if (!blob) return showToast('SFX file not found.', 'err');
+          url = URL.createObjectURL(blob);
+          sfxAudioCache.set(sfx.id, url);
+        }
+        const el = new Audio(url);
+        const src = media.audioCtx.createMediaElementSource(el);
+        const g = media.audioCtx.createGain();
+        g.gain.value = 0.85;
+        src.connect(g);
+        g.connect(media.audioCtx.destination);
+        g.connect(media.audioDest);
+        el.play().catch((err) => showToast(`SFX failed: ${err.message}`, 'err'));
+      });
+      card.querySelector('[data-del-sfx]').addEventListener('click', async () => {
+        const old = sfxAudioCache.get(sfx.id);
+        if (old) { URL.revokeObjectURL(old); sfxAudioCache.delete(sfx.id); }
+        await deleteVideoEntry(sfx.id);
+        renderCustomSfxPads();
+        showToast('SFX deleted.', 'info');
+      });
+      box.appendChild(card);
+    }
+  } catch (_) {}
+}
+
+$('sfxUploadInput').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const name = ($('sfxNameInput')?.value || '').trim();
+  try {
+    const entry = await saveVideoBlob(f, name || f.name, 'sfx');
+    if ($('sfxNameInput')) $('sfxNameInput').value = '';
+    await renderCustomSfxPads();
+    showToast(`Saved SFX pad "${entry.name}"!`, 'ok');
+  } catch (err) {
+    showToast(`SFX upload failed: ${err.message}`, 'err');
+  }
+});
+
+$('noiseCleanToggle').addEventListener('change', (e) => {
+  appState.audio.noiseClean = e.target.checked;
+  applyNoiseFilterPreset(); saveState();
+  showToast(e.target.checked ? 'Background noise cleaner ON' : 'Noise cleaner OFF', 'info');
+});
+$('voicePresetSelect').addEventListener('change', (e) => {
+  appState.audio.voicePreset = e.target.value;
+  applyNoiseFilterPreset(); saveState();
+  showToast(`Voice preset: ${e.target.value}`, 'ok');
+});
+$('noiseGateSlider').addEventListener('input', (e) => {
+  appState.audio.noiseGate = Number(e.target.value);
+  $('noiseGateVal').textContent = `${appState.audio.noiseGate}%`;
+  saveState();
+});
 function applyAudioUi() {
   $('micVolSlider').value = appState.audio.micVol;
   $('screenVolSlider').value = appState.audio.screenVol;
@@ -4234,6 +4380,12 @@ function refreshAllUi() {
   }
   if ($('bgmLoopCheck')) $('bgmLoopCheck').checked = appState.audio.bgmLoop !== false;
   if ($('audioDuckToggle')) $('audioDuckToggle').checked = appState.audio.ducking !== false;
+  if ($('noiseCleanToggle')) $('noiseCleanToggle').checked = appState.audio.noiseClean !== false;
+  if ($('voicePresetSelect')) $('voicePresetSelect').value = appState.audio.voicePreset || 'podcast';
+  if ($('noiseGateSlider')) {
+    $('noiseGateSlider').value = appState.audio.noiseGate ?? 8;
+    $('noiseGateVal').textContent = `${appState.audio.noiseGate ?? 8}%`;
+  }
   updateStudioModeUi();
   refreshMicDevices();
   // Auto-restore microphone if it was ON before refresh and browser already granted permission
