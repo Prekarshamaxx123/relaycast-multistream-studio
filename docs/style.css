@@ -1110,3 +1110,11 @@ input:focus, select:focus { border-color: var(--accent); }
 .canvas-wrap.draw-active { cursor: crosshair; outline: 2px dashed #f43f5e; }
 .canvas-wrap.portrait-mode { aspect-ratio: 9 / 16 !important; max-height: 100%; width: auto !important; margin: 0 auto; }
 .canvas-wrap.portrait-mode .stage-tip { display: none; }
+.group-pills-bar { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.group-pill {
+  padding: 2px 7px; border-radius: 99px; font-size: 0.66rem; font-weight: 600;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text); cursor: pointer;
+}
+.group-pill.hidden-group { opacity: 0.5; text-decoration: line-through; }
+.align-bar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; margin: 6px 0; }
+.align-bar .btn-xs { padding: 3px 0; font-size: 0.66rem; text-align: center; }
