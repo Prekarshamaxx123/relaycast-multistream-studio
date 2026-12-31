@@ -15,9 +15,185 @@ let drawingNow = false;
 let copiedSourceStyle = null;
 const sourceAnimStart = new Map(); // sourceId -> timestamp for entrance animation
 const websiteTabStreams = new Map(); // sourceId -> { stream, video } for real canvas green-screen capture
-const websiteFrameEls = new Map();   // sourceId -> { wrap, frame, key }
-const localHtmlCache = new Map();    // htmlMediaId -> raw HTML string loaded from IndexedDB
+const websiteFrameEls = new Map();   // sourceId -> { wrap, frame, key, bundle }
+const localHtmlCache = new Map();    // htmlMediaId -> raw HTML string OR JSON bundle object
 const localHtmlLoading = new Set();
+
+const LOCAL_EXT_MIME = {
+  html: 'text/html', htm: 'text/html', css: 'text/css',
+  js: 'text/javascript', mjs: 'text/javascript', cjs: 'text/javascript',
+  json: 'application/json', svg: 'image/svg+xml', png: 'image/png',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  ico: 'image/x-icon', woff: 'font/woff', woff2: 'font/woff2',
+  ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav',
+  ogg: 'audio/ogg', m4a: 'audio/mp4', mp4: 'video/mp4', webm: 'video/webm',
+  txt: 'text/plain', xml: 'application/xml', wasm: 'application/wasm',
+};
+const LOCAL_SKIP_RE = /(?:^|\/)(?:node_modules|\.git|__MACOSX)(?:\/|$)|(?:^|\/)(?:\.DS_Store|Thumbs\.db)$/i;
+const MAX_LOCAL_BUNDLE_BYTES = 25 * 1024 * 1024;
+
+function guessLocalMime(name, fallbackType) {
+  if (fallbackType && fallbackType !== 'application/octet-stream') return fallbackType;
+  const ext = (String(name || '').split('.').pop() || '').toLowerCase();
+  return LOCAL_EXT_MIME[ext] || 'application/octet-stream';
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ''));
+    r.onerror = () => reject(r.error || new Error('File read error'));
+    r.readAsDataURL(file);
+  });
+}
+
+function parseCachedLocalBundle(rawText) {
+  const txt = String(rawText || '');
+  if (txt.startsWith('{"__rcBundle":1')) {
+    try { return JSON.parse(txt); } catch (_) {}
+  }
+  return { __rcBundle: 1, entryName: 'index.html', html: txt, files: {} };
+}
+
+async function buildLocalHtmlBundle(fileList) {
+  const all = Array.from(fileList || []).filter((f) => {
+    const rel = (f.webkitRelativePath || f.name || '').replace(/\\/g, '/');
+    return rel && !LOCAL_SKIP_RE.test(rel);
+  });
+  if (!all.length) throw new Error('No files selected.');
+
+  // Strip common top-level folder prefix when picking a directory
+  let stripPrefix = '';
+  const relPaths = all.map((f) => (f.webkitRelativePath || f.name).replace(/\\/g, '/').replace(/^\/+/, ''));
+  if (relPaths.every((rp) => rp.includes('/'))) {
+    const firstDir = relPaths[0].split('/')[0] + '/';
+    if (relPaths.every((rp) => rp.startsWith(firstDir))) stripPrefix = firstDir;
+  }
+
+  let totalBytes = 0;
+  const normFiles = all.map((f, i) => {
+    const rel = stripPrefix ? relPaths[i].slice(stripPrefix.length) : relPaths[i];
+    totalBytes += f.size || 0;
+    return { file: f, rel: rel.replace(/^\/+/, '') };
+  }).filter((item) => item.rel);
+
+  if (totalBytes > MAX_LOCAL_BUNDLE_BYTES) {
+    throw new Error(`Folder/files too large (${(totalBytes / 1048576).toFixed(1)} MB). Max is 25 MB.`);
+  }
+
+  // Pick entry HTML: prefer root index.html/htm, else shallowest .html/.htm
+  const htmlCandidates = normFiles.filter((it) => /\.(?:html|htm)$/i.test(it.rel));
+  if (!htmlCandidates.length) throw new Error('No .html / .htm file found in the selection.');
+  htmlCandidates.sort((a, b) => {
+    const aIdx = /(?:^|\/)index\.html?$/i.test(a.rel) ? 0 : 1;
+    const bIdx = /(?:^|\/)index\.html?$/i.test(b.rel) ? 0 : 1;
+    if (aIdx !== bIdx) return aIdx - bIdx;
+    const aDepth = a.rel.split('/').length;
+    const bDepth = b.rel.split('/').length;
+    if (aDepth !== bDepth) return aDepth - bDepth;
+    return a.rel.localeCompare(b.rel);
+  });
+  const entry = htmlCandidates[0];
+  const html = await entry.file.text();
+
+  const files = {};
+  for (const item of normFiles) {
+    if (item.rel === entry.rel) continue;
+    const mime = guessLocalMime(item.rel, item.file.type);
+    const isText = /^(?:text\/|application\/(?:javascript|json|xml)|image\/svg\+xml)/i.test(mime);
+    if (isText) {
+      files[item.rel] = { mime, text: await item.file.text() };
+    } else {
+      files[item.rel] = { mime, dataUrl: await readFileAsDataUrl(item.file) };
+    }
+  }
+  const extraCount = Object.keys(files).length;
+  const bundle = { __rcBundle: 1, entryName: entry.rel, html, files };
+  return {
+    bundle,
+    label: extraCount > 0 ? `${entry.rel} (+${extraCount} files)` : entry.rel,
+    extraCount,
+  };
+}
+
+function sendBundleToSandbox(frame, bundle) {
+  try {
+    frame.contentWindow?.postMessage({ type: 'rc-render-local', bundle }, '*');
+  } catch (_) {}
+}
+
+window.addEventListener('message', (ev) => {
+  if (!ev.data || ev.data.type !== 'rc-sandbox-ready') return;
+  for (const entry of websiteFrameEls.values()) {
+    if (entry.frame && entry.frame.contentWindow === ev.source && entry.bundle) {
+      sendBundleToSandbox(entry.frame, entry.bundle);
+      break;
+    }
+  }
+});
+
+function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
+  const handlePick = async (fileList) => {
+    if (!fileList || !fileList.length) return;
+    try {
+      const { bundle, label, extraCount } = await buildLocalHtmlBundle(fileList);
+      const jsonText = JSON.stringify(bundle);
+      const blob = new Blob([jsonText], { type: 'application/json' });
+      const entry = await saveVideoBlob(blob, label, 'html');
+      localHtmlCache.set(entry.id, bundle);
+      p.localHtmlId = entry.id;
+      p.localFileName = label;
+      p.url = '';
+      saveState(); renderInspector();
+      showToast(extraCount > 0
+        ? `Loaded "${label}" with linked JS/CSS/assets (sandboxed)!`
+        : `Loaded local HTML "${label}" (sandboxed, JS enabled)!`, 'ok');
+    } catch (err) {
+      showToast(`Could not load local files: ${err.message}`, 'err');
+    }
+  };
+  const row = document.createElement('div');
+  row.className = 'row-gap'; row.style.marginBottom = '6px';
+  const filesLbl = document.createElement('label');
+  filesLbl.className = 'btn btn-xs btn-primary file-btn';
+  filesLbl.style.flex = '1';
+  filesLbl.title = 'Pick a single .html file, OR select .html + linked .js/.css/image files together';
+  filesLbl.innerHTML = 'Load HTML / Files<input type="file" accept=".html,.htm,.css,.js,.mjs,.cjs,.json,.svg,.png,.jpg,.jpeg,.gif,.webp,.ico,.woff,.woff2,.ttf,.otf,.mp3,.wav,.ogg,.m4a,.mp4,.webm,.txt" multiple hidden />';
+  filesLbl.querySelector('input').addEventListener('change', (e) => { handlePick(e.target.files); e.target.value = ''; });
+  const dirLbl = document.createElement('label');
+  dirLbl.className = 'btn btn-xs btn-ghost file-btn';
+  dirLbl.style.flex = '1';
+  dirLbl.title = 'Load an entire overlay folder (keeps css/, js/, img/ subfolders automatically)';
+  dirLbl.innerHTML = 'Load Folder<input type="file" webkitdirectory directory multiple hidden />';
+  dirLbl.querySelector('input').addEventListener('change', (e) => { handlePick(e.target.files); e.target.value = ''; });
+  row.appendChild(filesLbl);
+  row.appendChild(dirLbl);
+  dyn.appendChild(row);
+  if (p.localHtmlId) {
+    const actRow = document.createElement('div');
+    actRow.className = 'row-gap'; actRow.style.marginBottom = '6px';
+    if (showReload) {
+      const rld = document.createElement('button');
+      rld.type = 'button'; rld.className = 'btn btn-xs btn-ghost'; rld.style.flex = '0 0 auto';
+      rld.textContent = 'Reload';
+      rld.addEventListener('click', () => {
+        const entry = websiteFrameEls.get(s.id);
+        if (entry && localHtmlCache.has(p.localHtmlId)) {
+          entry.bundle = localHtmlCache.get(p.localHtmlId);
+          entry.frame.src = `sandbox.html?v=20261231aq&r=${Date.now()}`;
+          showToast('Reloaded local HTML bundle!', 'info');
+        }
+      });
+      actRow.appendChild(rld);
+    }
+    const clr = document.createElement('button');
+    clr.type = 'button'; clr.className = 'btn btn-xs btn-ghost'; clr.style.flex = '1';
+    clr.textContent = `Clear (${p.localFileName || 'HTML'})`;
+    clr.addEventListener('click', () => { delete p.localHtmlId; delete p.localFileName; saveState(); renderInspector(); });
+    actRow.appendChild(clr);
+    dyn.appendChild(actRow);
+  }
+}
 
 const PRESETS = {
   youtube: 'rtmp://a.rtmp.youtube.com/live2',
@@ -4291,44 +4467,17 @@ function renderInspector() {
     addChromaBlock('Remove BG Color (Chroma)');
   } else if (s.type === 'widget') {
     addSection('Browser Widget (URL or Local HTML)');
-    const upHtmlBtn = document.createElement('label');
-    upHtmlBtn.className = 'btn btn-xs btn-primary file-btn full';
-    upHtmlBtn.style.marginBottom = '6px';
-    upHtmlBtn.innerHTML = 'Load Local HTML File (.html / .htm)<input type="file" accept=".html,.htm,text/html" hidden />';
-    upHtmlBtn.querySelector('input').addEventListener('change', async (e) => {
-      const f = e.target.files?.[0]; e.target.value = '';
-      if (!f) return;
-      try {
-        const entry = await saveVideoBlob(f, f.name, 'html');
-        const txt = await f.text();
-        localHtmlCache.set(entry.id, txt);
-        p.localHtmlId = entry.id;
-        p.localFileName = f.name;
-        p.url = '';
-        saveState(); renderInspector();
-        showToast(`Loaded local file "${f.name}" (sandboxed, no hosting needed)!`, 'ok');
-      } catch (err) {
-        showToast(`Could not load file: ${err.message}`, 'err');
-      }
-    });
-    dyn.appendChild(upHtmlBtn);
-    if (p.localHtmlId) {
-      const clr = document.createElement('button');
-      clr.type = 'button'; clr.className = 'btn btn-xs btn-ghost full'; clr.style.marginBottom = '6px';
-      clr.textContent = `Clear Local File (${p.localFileName || 'HTML'})`;
-      clr.addEventListener('click', () => { delete p.localHtmlId; delete p.localFileName; saveState(); renderInspector(); });
-      dyn.appendChild(clr);
-    }
+    mountLocalHtmlButtons(dyn, p, s);
     addField('Widget URL (https:// or file://)', `<input type="text" value="${escapeHtml(p.url || '')}" placeholder="https://... or file:///C:/overlay.html" />`).addEventListener('change', (e) => {
       const val = e.target.value.trim();
       if (/^file:\/\//i.test(val)) {
         p.url = val; saveState();
-        showToast('Browsers block file:// on HTTPS — click Load Local HTML File above to run it live!', 'warn');
+        showToast('Browsers block file:// on HTTPS — click Load HTML / Files or Load Folder above!', 'warn');
       } else if (!val || isSafeHttpUrl(val)) {
         p.url = val; delete p.localHtmlId; saveState();
         showToast(val ? 'Widget URL updated!' : 'URL cleared.', 'ok');
       } else {
-        showToast('Use https://, http://, or Load Local HTML File.', 'warn');
+        showToast('Use https://, http://, Load HTML / Files, or Load Folder.', 'warn');
       }
     });
     const openBtn = document.createElement('button');
@@ -4445,45 +4594,18 @@ function renderInspector() {
     addColor('Border Color', p.borderColor || '#22c55e', (v) => { p.borderColor = v; });
     addSlider('Border Width', Number(p.borderWidth) || 3, 0, 16, 1, 'px', (v) => { p.borderWidth = v; });
   } else if (s.type === 'website') {
-    addSection('Website URL or Local HTML File');
-    const upHtmlBtn = document.createElement('label');
-    upHtmlBtn.className = 'btn btn-xs btn-primary file-btn full';
-    upHtmlBtn.style.marginBottom = '6px';
-    upHtmlBtn.innerHTML = 'Load Local HTML File (.html / .htm)<input type="file" accept=".html,.htm,text/html" hidden />';
-    upHtmlBtn.querySelector('input').addEventListener('change', async (e) => {
-      const f = e.target.files?.[0]; e.target.value = '';
-      if (!f) return;
-      try {
-        const entry = await saveVideoBlob(f, f.name, 'html');
-        const txt = await f.text();
-        localHtmlCache.set(entry.id, txt);
-        p.localHtmlId = entry.id;
-        p.localFileName = f.name;
-        p.url = '';
-        saveState(); renderInspector();
-        showToast(`Loaded local file "${f.name}" (sandboxed, no hosting needed)!`, 'ok');
-      } catch (err) {
-        showToast(`Could not load file: ${err.message}`, 'err');
-      }
-    });
-    dyn.appendChild(upHtmlBtn);
-    if (p.localHtmlId) {
-      const clr = document.createElement('button');
-      clr.type = 'button'; clr.className = 'btn btn-xs btn-ghost full'; clr.style.marginBottom = '6px';
-      clr.textContent = `Clear Local File (${p.localFileName || 'HTML'})`;
-      clr.addEventListener('click', () => { delete p.localHtmlId; delete p.localFileName; saveState(); renderInspector(); });
-      dyn.appendChild(clr);
-    }
+    addSection('Website URL or Local HTML Folder');
+    mountLocalHtmlButtons(dyn, p, s, false);
     addField('URL (https:// or file://)', `<input type="text" value="${escapeHtml(p.url || '')}" placeholder="https://example.com or file:///C:/overlay.html" />`).addEventListener('change', (e) => {
       const val = e.target.value.trim();
       if (/^file:\/\//i.test(val)) {
         p.url = val; saveState();
-        showToast('Browsers block file:// on HTTPS — click Load Local HTML File above to run it live!', 'warn');
+        showToast('Browsers block file:// on HTTPS — click Load HTML / Files or Load Folder above!', 'warn');
       } else if (!val || isSafeHttpUrl(val)) {
         p.url = val; delete p.localHtmlId; saveState();
         showToast(val ? 'Website URL updated!' : 'URL cleared.', 'ok');
       } else {
-        showToast('Use https://, http://, or Load Local HTML File.', 'warn');
+        showToast('Use https://, http://, Load HTML / Files, or Load Folder.', 'warn');
       }
     });
     const wRow = document.createElement('div');
@@ -4491,14 +4613,15 @@ function renderInspector() {
     wRow.innerHTML = `<button type="button" class="btn btn-xs btn-ghost" id="webOpenBtn" style="flex:1;">Open Tab</button><button type="button" class="btn btn-xs btn-ghost" id="webReloadBtn" style="flex:1;">Reload</button>`;
     wRow.querySelector('#webOpenBtn').addEventListener('click', () => {
       if (p.url && isSafeHttpUrl(p.url)) window.open(p.url, '_blank', 'noopener,noreferrer');
-      else showToast('Enter a valid https:// URL first (or use Load Local HTML File).', 'warn');
+      else showToast('Enter a valid https:// URL first (or use Load HTML / Files / Load Folder).', 'warn');
     });
     wRow.querySelector('#webReloadBtn').addEventListener('click', () => {
       const entry = websiteFrameEls.get(s.id);
       if (!entry) return;
       if (p.localHtmlId && localHtmlCache.has(p.localHtmlId)) {
-        entry.frame.srcdoc = localHtmlCache.get(p.localHtmlId);
-        showToast('Reloaded local HTML!', 'info');
+        entry.bundle = localHtmlCache.get(p.localHtmlId);
+        entry.frame.src = `sandbox.html?v=20261231aq&r=${Date.now()}`;
+        showToast('Reloaded local HTML bundle!', 'info');
       } else if (p.url && isSafeHttpUrl(p.url)) {
         entry.frame.src = p.url;
         showToast('Reloaded website!', 'info');
@@ -6246,7 +6369,7 @@ function syncWebsiteIframes() {
       if (hasLocal && !localHtmlCache.has(p.localHtmlId) && !localHtmlLoading.has(p.localHtmlId)) {
         localHtmlLoading.add(p.localHtmlId);
         getVideoBlob(p.localHtmlId).then(async (blob) => {
-          if (blob) localHtmlCache.set(p.localHtmlId, await blob.text());
+          if (blob) localHtmlCache.set(p.localHtmlId, parseCachedLocalBundle(await blob.text()));
         }).finally(() => localHtmlLoading.delete(p.localHtmlId));
         continue;
       }
@@ -6261,10 +6384,14 @@ function syncWebsiteIframes() {
         wrap.className = 'website-embed-wrap';
         const frame = document.createElement('iframe');
         frame.className = 'website-embed-frame';
+        let bundle = null;
         if (hasLocal) {
-          // Strict opaque null-origin sandbox (NO allow-same-origin) so local HTML cannot access stream keys!
+          bundle = localHtmlCache.get(p.localHtmlId);
+          // Isolated sandbox.html has its own CSP so local JS/CSS/modules run while main app keeps strict script-src 'self'.
+          // Opaque null origin (NO allow-same-origin) prevents any access to stream keys, cookies, or localStorage!
           frame.setAttribute('sandbox', 'allow-scripts allow-forms');
-          frame.srcdoc = localHtmlCache.get(p.localHtmlId);
+          frame.setAttribute('referrerpolicy', 'no-referrer');
+          frame.src = 'sandbox.html?v=20261231aq';
         } else {
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
           frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -6272,7 +6399,7 @@ function syncWebsiteIframes() {
         }
         wrap.appendChild(frame);
         host.appendChild(wrap);
-        entry = { wrap, frame, key: modeKey };
+        entry = { wrap, frame, key: modeKey, bundle };
         websiteFrameEls.set(s.id, entry);
       }
       const wrap = entry.wrap;
