@@ -2908,7 +2908,10 @@ function renderSource(s, isExportFrame) {
   } else if (s.type === 'video') {
     const v = getVideoPlayer(s);
     const shape = p.shape || 'rect';
-    if (v && v.readyState >= 2 && v.videoWidth > 0) {
+    // When Loop is OFF and video finishes, hide visually (without toggling eye icon s.visible)
+    if (v && p.loop === false && p.hideOnEnd !== false && v.ended) {
+      // Do not draw last frozen frame; user can hit Restart or switch scenes to replay
+    } else if (v && v.readyState >= 2 && v.videoWidth > 0) {
       v.playbackRate = Math.max(0.25, Math.min(2, Number(p.playbackRate) || 1));
       v.volume = Math.max(0, Math.min(1, Number(p.volume ?? 100) / 100));
       v.muted = p.muted !== false;
@@ -5023,6 +5026,7 @@ function renderInspector() {
     ctrl.querySelector('#vidRestartBtn').addEventListener('click', () => { const v = videoPlayerCache.get(p.videoId); if (v) { v.currentTime = 0; v.play().catch(() => {}); } });
     ctrl.querySelector('#vidMuteBtn').addEventListener('click', (e) => { p.muted = p.muted === false ? true : false; const v = videoPlayerCache.get(p.videoId); if (v) v.muted = p.muted; e.target.textContent = p.muted ? 'Unmute' : 'Mute'; saveState(); });
     addCheck('Loop Video', p.loop !== false, (v) => { p.loop = v; const el = videoPlayerCache.get(p.videoId); if (el) el.loop = v; });
+    addCheck('Hide When Ended (non-loop)', p.hideOnEnd !== false, (v) => { p.hideOnEnd = v; });
     addSlider('Volume %', Number(p.volume ?? 100), 0, 100, 1, '%', (v) => { p.volume = v; const el = videoPlayerCache.get(p.videoId); if (el) el.volume = v / 100; });
     addSlider('Playback Speed', Number(p.playbackRate) || 1, 0.25, 2, 0.25, 'x', (v) => { p.playbackRate = v; const el = videoPlayerCache.get(p.videoId); if (el) el.playbackRate = v; });
     addSelect('Scale Mode', p.fit || 'cover', [['cover', 'Cover (Fill)'], ['contain', 'Contain (Fit)']], (v) => { p.fit = v; });
