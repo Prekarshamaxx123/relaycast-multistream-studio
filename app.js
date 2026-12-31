@@ -28,8 +28,8 @@ const PROFILES = [
   { id: '360p24', label: '360p24', width: 640, height: 360, fps: 24, videoBps: 700_000, audioBps: 64_000 },
   { id: '480p30', label: '480p30', width: 854, height: 480, fps: 30, videoBps: 1_200_000, audioBps: 96_000 },
   { id: '540p30', label: '540p30', width: 960, height: 540, fps: 30, videoBps: 2_000_000, audioBps: 96_000 },
-  { id: '720p30', label: '720p30', width: 1280, height: 720, fps: 30, videoBps: 3_000_000, audioBps: 128_000 },
-  { id: '1080p30', label: '1080p30', width: 1920, height: 1080, fps: 30, videoBps: 4_200_000, audioBps: 128_000 },
+  { id: '720p30', label: '720p30', width: 1280, height: 720, fps: 30, videoBps: 3_500_000, audioBps: 128_000 },
+  { id: '1080p30', label: '1080p30', width: 1920, height: 1080, fps: 30, videoBps: 4_800_000, audioBps: 128_000 },
 ];
 
 // Crisp inline SVG icons (zero emojis)
@@ -2703,6 +2703,8 @@ function renderSource(s, isExportFrame) {
 function renderStage() {
   const sx = canvas.width / BASE_W, sy = canvas.height / BASE_H;
   ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.scale(sx, sy);
   ctx.fillStyle = '#070a10';
   ctx.fillRect(0, 0, BASE_W, BASE_H);
@@ -2802,6 +2804,8 @@ function renderStage() {
   if (appState.studioMode && pCtx) {
     const psx = programCanvas.width / BASE_W, psy = programCanvas.height / BASE_H;
     pCtx.save();
+    pCtx.imageSmoothingEnabled = true;
+    pCtx.imageSmoothingQuality = 'high';
     pCtx.scale(psx, psy);
     pCtx.fillStyle = '#070a10';
     pCtx.fillRect(0, 0, BASE_W, BASE_H);
@@ -4990,15 +4994,23 @@ async function toggleScreen() {
   }
   if (!navigator.mediaDevices?.getDisplayMedia) return showToast('Screen share unavailable in this browser.', 'err');
   try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 } }, audio: true });
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } },
+      audio: true,
+    });
+    const vTrack = stream.getVideoTracks()[0];
+    // Preserve crisp text, code, and UI details instead of blurring like camera motion
+    if (vTrack && 'contentHint' in vTrack) {
+      try { vTrack.contentHint = 'detail'; } catch (_) {}
+    }
     media.screenStream = stream;
     media.screenVideo.srcObject = stream;
     await media.screenVideo.play().catch(() => {});
     if (stream.getAudioTracks().length) connectAudioTrack(stream, 'screen');
     ensureMediaSourceVisible('screen');
     $('toggleScreenLabel').textContent = 'Stop Scr';
-    showToast('Screen share active!', 'ok');
-    stream.getVideoTracks()[0].addEventListener('ended', () => {
+    showToast('Screen share active (HD crisp detail mode)!', 'ok');
+    vTrack.addEventListener('ended', () => {
       media.screenStream = null; media.screenVideo.srcObject = null; $('toggleScreenLabel').textContent = 'Screen';
     });
   } catch (err) {
@@ -5427,7 +5439,13 @@ $('syncWidgetBtn').addEventListener('click', () => { pushWidgetUpdate(); showToa
 function currentProfile() { return appState.qualityMode !== 'auto' ? (PROFILES.find((p) => p.id === appState.qualityMode) || PROFILES[3]) : PROFILES[Math.max(0, Math.min(3, live.profileIdx))]; }
 function applyQualityLabel() { const p = currentProfile(); $('qualityText').textContent = `${appState.qualityMode === 'auto' ? 'Auto' : 'Manual'} (${p.label})`; }
 function pickMimeType() {
-  for (const c of [{ mime: 'video/webm;codecs=h264,opus', codec: 'h264' }, { mime: 'video/webm;codecs=vp8,opus', codec: 'vp8' }, { mime: 'video/webm', codec: 'vp8' }]) {
+  for (const c of [
+    { mime: 'video/webm;codecs=h264,opus', codec: 'h264' },
+    { mime: 'video/webm;codecs=avc1,opus', codec: 'h264' },
+    { mime: 'video/webm;codecs=vp9,opus', codec: 'vp9' },
+    { mime: 'video/webm;codecs=vp8,opus', codec: 'vp8' },
+    { mime: 'video/webm', codec: 'vp8' },
+  ]) {
     if (window.MediaRecorder && MediaRecorder.isTypeSupported(c.mime)) return c;
   }
   return { mime: '', codec: 'vp8' };
@@ -5435,9 +5453,14 @@ function pickMimeType() {
 function startRecorderOnWs(mime) {
   if (live.recorder) { try { live.recorder.stop(); } catch (_) {} live.recorder = null; }
   const p = currentProfile();
+  const outW = appState.verticalMode ? p.height : p.width;
+  const outH = appState.verticalMode ? p.width : p.height;
   const captureTarget = (appState.studioMode && programCanvas) ? programCanvas : canvas;
-  captureTarget.width = p.width; captureTarget.height = p.height;
+  captureTarget.width = outW; captureTarget.height = outH;
   const tracks = [...captureTarget.captureStream(p.fps).getVideoTracks()];
+  if (tracks[0] && 'contentHint' in tracks[0] && media.screenStream) {
+    try { tracks[0].contentHint = 'detail'; } catch (_) {}
+  }
   if (media.audioDest?.stream.getAudioTracks().length) media.audioDest.stream.getAudioTracks().forEach((t) => tracks.push(t));
   const opts = { videoBitsPerSecond: p.videoBps, audioBitsPerSecond: p.audioBps }; if (mime) opts.mimeType = mime;
   const rec = new MediaRecorder(new MediaStream(tracks), opts);
@@ -5445,8 +5468,10 @@ function startRecorderOnWs(mime) {
     if (!live.active || !ev.data?.size || !live.ws || live.ws.readyState !== WebSocket.OPEN) return;
     if (appState.qualityMode === 'auto') {
       const buf = live.ws.bufferedAmount;
-      if (buf > 1_200_000 && live.profileIdx > 0) { live.profileIdx--; live.stableTicks = 0; applyQualityLabel(); startRecorderOnWs(mime); return; }
-      if (buf < 180_000 && ++live.stableTicks >= 45 && live.profileIdx < 3) { live.profileIdx++; live.stableTicks = 0; applyQualityLabel(); startRecorderOnWs(mime); return; }
+      // Keep screen-share text readable: floor at 540p30 when sharing screen
+      const minIdx = media.screenStream ? 2 : 0;
+      if (buf > 2_000_000 && live.profileIdx > minIdx) { live.profileIdx--; live.stableTicks = 0; applyQualityLabel(); startRecorderOnWs(mime); return; }
+      if (buf < 250_000 && ++live.stableTicks >= 35 && live.profileIdx < 3) { live.profileIdx++; live.stableTicks = 0; applyQualityLabel(); startRecorderOnWs(mime); return; }
     }
     live.ws.send(ev.data); live.bytesSentWindow += ev.data.size;
   };
@@ -5492,6 +5517,12 @@ async function goLive() {
       body: JSON.stringify({
         mode,
         codecHint: mode === 'obs' ? 'h264' : chosen.codec,
+        quality: {
+          width: appState.verticalMode ? currentProfile().height : currentProfile().width,
+          height: appState.verticalMode ? currentProfile().width : currentProfile().height,
+          fps: currentProfile().fps,
+          videoBps: currentProfile().videoBps,
+        },
         targets,
         failover: appState.failover,
       }),
