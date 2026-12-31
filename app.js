@@ -765,7 +765,7 @@ function parseHexRgb(hex) {
 function getChromaKeyedCanvas(mediaEl, keyHex = '#00ff00', similarity = 85, smoothness = 24) {
   const vw = mediaEl.videoWidth || mediaEl.naturalWidth || 1280;
   const vh = mediaEl.videoHeight || mediaEl.naturalHeight || 720;
-  const scale = Math.min(1, 960 / vw);
+  const scale = Math.min(1, 1920 / vw);
   const tw = Math.max(16, Math.round(vw * scale));
   const th = Math.max(16, Math.round(vh * scale));
   if (chromaCanvas.width !== tw || chromaCanvas.height !== th) {
@@ -5947,12 +5947,19 @@ async function toggleScreen() {
   }
   if (!navigator.mediaDevices?.getDisplayMedia) return showToast('Screen share unavailable in this browser.', 'err');
   try {
+    const natW = Math.max(1920, Math.round((window.screen?.width || 1920) * (window.devicePixelRatio || 1)));
+    const natH = Math.max(1080, Math.round((window.screen?.height || 1080) * (window.devicePixelRatio || 1)));
     const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { width: { ideal: 1920, max: 3840 }, height: { ideal: 1080, max: 2160 }, frameRate: { ideal: 60, max: 60 } },
+      video: {
+        width: { ideal: natW, max: 3840 },
+        height: { ideal: natH, max: 2160 },
+        frameRate: { ideal: 60, max: 60 },
+        resizeMode: 'none',
+      },
       audio: true,
     });
     const vTrack = stream.getVideoTracks()[0];
-    // Preserve crisp text, code, and UI details instead of blurring like camera motion
+    // Preserve crisp text, code, and UI details at exact original pixels (never blur/downscale)
     if (vTrack && 'contentHint' in vTrack) {
       try { vTrack.contentHint = 'detail'; } catch (_) {}
     }
@@ -5960,13 +5967,15 @@ async function toggleScreen() {
     media.screenVideo.srcObject = stream;
     await media.screenVideo.play().catch(() => {});
     if (stream.getAudioTracks().length) connectAudioTrack(stream, 'screen');
+    const sSet = vTrack?.getSettings?.() || {};
+    const sLabel = sSet.width && sSet.height ? `${sSet.width}×${sSet.height}@${Math.round(sSet.frameRate || 30)}fps` : 'Original HD';
     ensureMediaSourceVisible('screen');
     $('toggleScreenLabel').textContent = 'Stop Scr';
     appState.restoreMedia = { ...(appState.restoreMedia || {}), screen: true };
     saveState();
     $('resumeScreenBtn')?.classList.add('hidden');
     updateResumeBar();
-    showToast('Screen share active (HD crisp detail mode)!', 'ok');
+    showToast(`Screen share active (${sLabel} — original quality)!`, 'ok');
     vTrack.addEventListener('ended', () => {
       media.screenStream = null; media.screenVideo.srcObject = null; $('toggleScreenLabel').textContent = 'Screen';
     });
