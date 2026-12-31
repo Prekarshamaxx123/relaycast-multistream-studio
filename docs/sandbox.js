@@ -210,26 +210,31 @@
   }
 
   function buildChromaBridge(initialChroma) {
-    // Runs inside the overlay document itself so Chromium executes the SVG chroma-key filter
-    // on the real DOM (Chromium ignores filter:url(#...) applied from parent onto an <iframe>).
+    // Runs inside the overlay document itself.
+    // Instead of applying filter:url(#...) to <body> (which stalls Chromium's GPU compositor
+    // on translate3d / will-change animations like tickers, clocks, and popups!),
+    // remove matching background colors via CSS transparency so everything stays native 60FPS.
     const initJson = JSON.stringify(initialChroma || null).replace(/</g, '\\u003c');
     return `(function(){
-      var SVG_NS = 'http://www.w3.org/2000/svg';
       var STYLE_ID = 'rc-chroma-inner-style';
-      var SVG_ID = 'rc-chroma-inner-svg';
-      var FILTER_ID = 'rc-chroma-inner-filter';
-      function parseRgb(hex){
+      var ATTR = 'data-rc-chroma-bg';
+      function parseHex(hex){
         var c = String(hex || '#00ff00').replace('#','');
         if (c.length === 3) c = c[0]+c[0]+c[1]+c[1]+c[2]+c[2];
         var n = parseInt(c, 16);
         if (isNaN(n)) return { r: 0, g: 255, b: 0 };
         return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
       }
-      function table(kb){
-        var k = Math.max(0, Math.min(255, kb)) / 255;
-        var out = [];
-        for (var i = 0; i < 65; i++) out.push(Math.abs(i / 64 - k).toFixed(4));
-        return out.join(' ');
+      function parseCssRgb(str){
+        var m = String(str || '').match(/rgba?\\(\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)(?:\\s*,\\s*(\\d+(?:\\.\\d+)?))?/i);
+        if (!m) return null;
+        var a = m[4] === undefined ? 1 : parseFloat(m[4]);
+        if (a < 0.05) return null;
+        return { r: parseFloat(m[1]), g: parseFloat(m[2]), b: parseFloat(m[3]), a: a };
+      }
+      function rgbDist(a, b){
+        var dr = a.r - b.r, dg = a.g - b.g, db = a.b - b.b;
+        return Math.sqrt(dr * dr + dg * dg + db * db);
       }
       function ensureStyle(){
         var st = document.getElementById(STYLE_ID);
@@ -237,52 +242,48 @@
         st = document.createElement('style');
         st.id = STYLE_ID;
         st.textContent =
-          'html.rc-chroma-on, html.rc-chroma-on body { background: transparent !important; background-color: transparent !important; background-image: none !important; }' +
-          'body.rc-chroma-apply { filter: url(#' + FILTER_ID + ') !important; }';
+          'html.rc-chroma-on, html.rc-chroma-on body, [' + ATTR + '="1"] {' +
+          ' background: transparent !important;' +
+          ' background-color: transparent !important;' +
+          ' background-image: none !important;' +
+          '}';
         (document.head || document.documentElement).appendChild(st);
         return st;
+      }
+      function clearTagged(){
+        document.querySelectorAll('[' + ATTR + ']').forEach(function(el){
+          el.removeAttribute(ATTR);
+        });
+      }
+      function scanAndClearBg(keyRgb, threshold){
+        clearTagged();
+        if (!document.body) return;
+        // Scan container elements whose computed solid background matches the picked chroma color
+        var els = document.body.querySelectorAll('*');
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          var tag = el.tagName;
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG' || tag === 'PATH') continue;
+          var cs = getComputedStyle(el);
+          var bg = parseCssRgb(cs.backgroundColor);
+          if (bg && rgbDist(bg, keyRgb) <= threshold) {
+            el.setAttribute(ATTR, '1');
+          }
+        }
       }
       function applyChroma(cfg){
         var on = !!(cfg && cfg.enabled);
         var root = document.documentElement;
         if (!on) {
           if (root) root.classList.remove('rc-chroma-on');
-          if (document.body) document.body.classList.remove('rc-chroma-apply');
-          var oldSvg = document.getElementById(SVG_ID);
-          if (oldSvg) oldSvg.remove();
+          clearTagged();
           return;
         }
         ensureStyle();
-        var rgb = parseRgb(cfg.color);
-        var sim = Number(cfg.similarity != null ? cfg.similarity : 85);
-        var smRaw = Math.max(1, Number(cfg.smoothness != null ? cfg.smoothness : 24));
-        var t = Math.max(0, sim / 255) * 1.15;
-        var sm = Math.max(0.01, (smRaw / 255) * 1.15);
-        var slope = (1 / sm).toFixed(4);
-        var offset = (-t / sm).toFixed(4);
-        var svg = document.getElementById(SVG_ID);
-        if (!svg) {
-          svg = document.createElementNS(SVG_NS, 'svg');
-          svg.id = SVG_ID;
-          svg.setAttribute('width', '0');
-          svg.setAttribute('height', '0');
-          svg.setAttribute('aria-hidden', 'true');
-          svg.style.cssText = 'position:fixed;left:-9999px;top:-9999px;pointer-events:none;';
-          (root || document.body).appendChild(svg);
-        }
-        svg.innerHTML =
-          '<defs><filter id="' + FILTER_ID + '" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">' +
-          '<feComponentTransfer in="SourceGraphic" result="diff">' +
-          '<feFuncR type="table" tableValues="' + table(rgb.r) + '"/>' +
-          '<feFuncG type="table" tableValues="' + table(rgb.g) + '"/>' +
-          '<feFuncB type="table" tableValues="' + table(rgb.b) + '"/>' +
-          '<feFuncA type="identity"/>' +
-          '</feComponentTransfer>' +
-          '<feColorMatrix in="diff" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ' + slope + ' ' + slope + ' ' + slope + ' 0 ' + offset + '" result="alphaMask"/>' +
-          '<feComposite in="SourceGraphic" in2="alphaMask" operator="in"/>' +
-          '</filter></defs>';
         if (root) root.classList.add('rc-chroma-on');
-        if (document.body) document.body.classList.add('rc-chroma-apply');
+        var keyRgb = parseHex(cfg.color);
+        var sim = Number(cfg.similarity != null ? cfg.similarity : 85);
+        scanAndClearBg(keyRgb, Math.max(10, sim));
       }
       var __lastCfg = ${initJson};
       function applyWhenReady(){
@@ -290,6 +291,7 @@
       }
       if (document.body) applyWhenReady();
       document.addEventListener('DOMContentLoaded', applyWhenReady);
+      window.addEventListener('load', applyWhenReady);
       window.addEventListener('message', function(ev){
         if (ev.source !== window.parent) return;
         if (!ev.data || ev.data.type !== 'rc-chroma') return;
