@@ -1411,6 +1411,17 @@ input:focus, select:focus { border-color: var(--accent); }
 }
 
 /* Live Website URL iframe overlay host */
+/* Hide studio UI chrome inside #canvasWrap while Region Capture is streaming live to viewers */
+.canvas-wrap.stage-capturing .stage-tip,
+.canvas-wrap.stage-capturing .stage-fs-btn,
+.canvas-wrap.stage-capturing .website-drag-handle,
+.canvas-wrap.stage-capturing .website-resize-handle {
+  display: none !important;
+}
+.canvas-wrap.stage-capturing .website-embed-wrap.selected-src {
+  box-shadow: none !important;
+}
+
 .website-layer-host {
   position: absolute;
   inset: 0;
