@@ -715,21 +715,21 @@ function spawnBrowserFeeder() {
   const outW = Math.max(640, Math.min(1920, (parseInt(q.width, 10) || 1280) & ~1));
   const outH = Math.max(360, Math.min(1920, (parseInt(q.height, 10) || 720) & ~1));
   const outFps = Math.max(15, Math.min(60, parseInt(q.fps, 10) || 30));
-  const outKbps = Math.max(500, Math.min(8000, parseInt(q.videoKbps, 10) || 3500));
-  const maxKbps = Math.round(outKbps * 1.15);
+  const outKbps = Math.max(500, Math.min(8000, parseInt(q.videoKbps, 10) || (q.videoBps ? Math.round(parseInt(q.videoBps, 10) / 1000) : 3500)));
+  const maxKbps = Math.round(outKbps * 1.25);
   const bufKbps = outKbps * 2;
   const gop = outFps * 2;
 
   const args = [
     '-loglevel', 'warning',
-    '-fflags', '+genpts+nobuffer',
+    '-fflags', '+genpts',
     '-i', 'pipe:0',
     '-vf', `scale=${outW}:${outH}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p`,
     '-c:v', 'libx264',
     '-preset', 'veryfast',
     '-profile:v', 'high',
     '-level', '4.2',
-    '-tune', 'zerolatency',
+    '-x264-params', 'rc-lookahead=10:aq-mode=2',
     '-b:v', `${outKbps}k`,
     '-maxrate', `${maxKbps}k`,
     '-bufsize', `${bufKbps}k`,
