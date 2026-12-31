@@ -172,10 +172,25 @@
       const bins = helpers.sampleSpectrumBins ? helpers.sampleSpectrumBins(Number(p.sensitivity) || 2.0) : new Float32Array(32);
       const count = Math.max(8, Math.min(32, Number(p.barCount) || 28));
       const c1 = p.color || '#38bdf8', c2 = p.color2 || '#a855f7';
+      const cMode = p.colorMode || 'gradient';
+      const glow = p.glow != null ? Number(p.glow) : 10;
+      const colAt = (u) => {
+        if (cMode === 'rainbow') return `hsl(${(u * 360 + t * 90) % 360}, 95%, 62%)`;
+        if (cMode === 'single') return c1;
+        return null; // use gradient
+      };
       const grad = ctx.createLinearGradient(s.x, s.y, s.x + s.w, s.y + s.h);
-      grad.addColorStop(0, c1); grad.addColorStop(1, c2);
+      if (cMode === 'rainbow') {
+        grad.addColorStop(0, `hsl(${(t * 70) % 360}, 95%, 62%)`);
+        grad.addColorStop(0.5, `hsl(${(t * 70 + 120) % 360}, 95%, 62%)`);
+        grad.addColorStop(1, `hsl(${(t * 70 + 240) % 360}, 95%, 62%)`);
+      } else if (cMode === 'single') {
+        grad.addColorStop(0, c1); grad.addColorStop(1, c1);
+      } else {
+        grad.addColorStop(0, c1); grad.addColorStop(1, c2);
+      }
       ctx.save();
-      ctx.fillStyle = grad; ctx.strokeStyle = grad; ctx.shadowColor = c1; ctx.shadowBlur = 10;
+      ctx.fillStyle = grad; ctx.strokeStyle = grad; ctx.shadowColor = cMode === 'rainbow' ? `hsl(${(t * 70) % 360}, 95%, 62%)` : c1; ctx.shadowBlur = glow;
       const st = p.style || 'mirror_eq';
       // Gentle idle ripple so empty mic preview still shows sleek position
       const valAt = (i) => Math.max(bins[i % 32] || 0, 0.08 + Math.abs(Math.sin(t * 2 + i * 0.5)) * 0.14);
@@ -186,6 +201,8 @@
         for (let i = 0; i < count; i++) {
           const a = (i / count) * Math.PI * 2 + t * 0.4;
           const len = 4 + valAt(i) * baseR * 0.9;
+          const col = colAt(i / count);
+          if (col) { ctx.strokeStyle = col; ctx.shadowColor = col; }
           ctx.beginPath();
           ctx.moveTo(cx + Math.cos(a) * baseR, cy + Math.sin(a) * baseR);
           ctx.lineTo(cx + Math.cos(a) * (baseR + len), cy + Math.sin(a) * (baseR + len));
@@ -200,10 +217,105 @@
           if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
         }
         ctx.stroke();
+      } else if (st === 'ribbon_wave') {
+        // Smooth filled sine/FFT ribbon wave
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y + s.h);
+        for (let i = 0; i < count; i++) {
+          const px = s.x + (i / (count - 1)) * s.w;
+          const py = s.y + s.h - Math.max(8, valAt(i) * s.h * 0.88);
+          if (i === 0) ctx.lineTo(px, py);
+          else {
+            const prevX = s.x + ((i - 1) / (count - 1)) * s.w;
+            const prevY = s.y + s.h - Math.max(8, valAt(i - 1) * s.h * 0.88);
+            ctx.quadraticCurveTo(prevX, prevY, (prevX + px) / 2, (prevY + py) / 2);
+          }
+        }
+        ctx.lineTo(s.x + s.w, s.y + s.h);
+        ctx.closePath();
+        ctx.globalAlpha = 0.72; ctx.fill();
+        ctx.globalAlpha = 1; ctx.lineWidth = 2.5; ctx.stroke();
+      } else if (st === 'sym_wave') {
+        // Butterfly mirrored top/bottom filled waveform
+        const mid = s.y + s.h / 2;
+        ctx.beginPath();
+        for (let i = 0; i < count; i++) {
+          const px = s.x + (i / (count - 1)) * s.w;
+          const py = mid - valAt(i) * s.h * 0.46;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        for (let i = count - 1; i >= 0; i--) {
+          const px = s.x + (i / (count - 1)) * s.w;
+          const py = mid + valAt(i) * s.h * 0.46;
+          ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.globalAlpha = 0.62; ctx.fill();
+        ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.stroke();
+      } else if (st === 'dot_matrix') {
+        // Segmented retro LED dot matrix bars
+        const step = s.w / count, bw = Math.max(3, step * 0.7);
+        const rows = 10, gap = 3, rh = Math.max(3, (s.h - gap * rows) / rows);
+        for (let i = 0; i < count; i++) {
+          const active = Math.max(1, Math.round(valAt(i) * rows));
+          const col = colAt(i / count);
+          if (col) { ctx.fillStyle = col; ctx.shadowColor = col; }
+          for (let r = 0; r < active; r++) {
+            const ry = s.y + s.h - (r + 1) * (rh + gap);
+            rrect(ctx, s.x + i * step + (step - bw) / 2, ry, bw, rh, 2); ctx.fill();
+          }
+        }
+      } else if (st === 'double_bars') {
+        // Studio bars with floating peak-hold caps
+        const step = s.w / count, bw = Math.max(3, step * 0.66);
+        for (let i = 0; i < count; i++) {
+          const v = valAt(i);
+          const bh = Math.max(4, v * s.h * 0.86);
+          const bx = s.x + i * step + (step - bw) / 2;
+          const col = colAt(i / count);
+          if (col) { ctx.fillStyle = col; ctx.shadowColor = col; }
+          rrect(ctx, bx, s.y + s.h - bh, bw, bh, 3); ctx.fill();
+          const capY = Math.max(s.y + 2, s.y + s.h - bh - 7 - Math.abs(Math.sin(t * 2.5 + i)) * 5);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(bx, capY, bw, 3);
+          ctx.fillStyle = grad;
+        }
+      } else if (st === 'orb_pulse') {
+        // Expanding concentric neon bass rings
+        const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+        const maxR = Math.max(20, Math.min(s.w, s.h) * 0.48);
+        let avg = 0; for (let i = 0; i < 16; i++) avg += valAt(i); avg /= 16;
+        for (let k = 0; k < 4; k++) {
+          const prog = ((t * 0.35 + k * 0.25) % 1);
+          const r = Math.max(8, prog * maxR * (0.65 + avg * 0.55));
+          const col = colAt(k / 4);
+          if (col) { ctx.strokeStyle = col; ctx.shadowColor = col; }
+          ctx.globalAlpha = (1 - prog) * 0.9;
+          ctx.lineWidth = 2.5 + (1 - prog) * 4;
+          ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.globalAlpha = 0.92;
+        ctx.beginPath(); ctx.arc(cx, cy, Math.max(10, maxR * (0.2 + avg * 0.26)), 0, Math.PI * 2); ctx.fill();
+      } else if (st === 'spiral_eq') {
+        // Spinning galaxy spiral dots driven by live FFT bins
+        const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+        const maxR = Math.max(18, Math.min(s.w, s.h) * 0.46);
+        for (let i = 0; i < count; i++) {
+          const v = valAt(i);
+          const a = (i / count) * Math.PI * 4 + t * 1.1;
+          const rr = (i / count) * maxR * (0.7 + v * 0.45);
+          const col = colAt(i / count);
+          if (col) { ctx.fillStyle = col; ctx.shadowColor = col; }
+          ctx.beginPath();
+          ctx.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, 2.5 + v * 6.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (st === 'bars') {
         const step = s.w / count, bw = Math.max(3, step * 0.68);
         for (let i = 0; i < count; i++) {
           const bh = Math.max(4, valAt(i) * s.h * 0.92);
+          const col = colAt(i / count);
+          if (col) { ctx.fillStyle = col; ctx.shadowColor = col; }
           rrect(ctx, s.x + i * step + (step - bw) / 2, s.y + s.h - bh, bw, bh, 4); ctx.fill();
         }
       } else {
@@ -211,6 +323,8 @@
         const step = s.w / count, bw = Math.max(3, step * 0.68), mid = s.y + s.h / 2;
         for (let i = 0; i < count; i++) {
           const hh = Math.max(3, valAt(i) * s.h * 0.46);
+          const col = colAt(i / count);
+          if (col) { ctx.fillStyle = col; ctx.shadowColor = col; }
           rrect(ctx, s.x + i * step + (step - bw) / 2, mid - hh, bw, hh * 2, 4); ctx.fill();
         }
       }
@@ -541,9 +655,16 @@
         ctx.restore();
       }
 
-      // Draw real voice wave around/inside mic badge when speaking
+      // Draw real shape-aware voice wave with custom wave colors/glow/thickness
       if (p.waveStyle && p.waveStyle !== 'off' && helpers.drawVoiceWaveBorder) {
-        helpers.drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, p.waveStyle, shape, true, Math.max(16, Math.min(s.w, s.h) * 0.28), p.waveOffset ?? 0, p.waveSensitivity ?? 1.8);
+        helpers.drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, p.waveStyle, shape, true, Math.max(16, Math.min(s.w, s.h) * 0.28), p.waveOffset ?? 0, p.waveSensitivity ?? 1.8, {
+          color1: p.waveColor || accent,
+          color2: p.waveColor2 || '#38bdf8',
+          colorMode: p.waveColorMode || 'single',
+          glow: p.waveGlow ?? 14,
+          thickness: p.waveWidth ?? 1,
+          hasCustomColor: !!p.waveColor,
+        });
       }
 
       // Center icon circle badge
