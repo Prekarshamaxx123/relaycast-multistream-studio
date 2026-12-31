@@ -23,6 +23,9 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '.data');
 const TOKEN_FILE = path.join(DATA_DIR, 'pairing.json');
 const MEDIAMTX_RTMP = process.env.MEDIAMTX_RTMP || `rtmp://127.0.0.1:${RTMP_INGEST_PORT}/live`;
 const MAX_TARGETS = 8;
+const MAX_FAILOVER_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB cap for failover loop video/image
+const FAILOVER_ALLOWED_EXTS = ['mp4', 'webm', 'png', 'jpg', 'gif'];
+const FAILOVER_MODES = ['animated', 'pulse_radar', 'cyber_grid', 'wave_eq', 'glitch_tv', 'countdown_dot', 'slate', 'bars', 'black', 'video'];
 const AUTH_MAX_FAILS = 5;
 const AUTH_LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
 const WS_TICKET_TTL_MS = 60 * 1000; // 60 seconds
@@ -171,6 +174,67 @@ function sanitizeFailoverText(raw) {
     .slice(0, 48) || 'Reconnecting';
 }
 
+function detectFailoverMediaExt(buf) {
+  if (!buf || buf.length < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'png';
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
+  // GIF: GIF87a / GIF89a
+  if (buf.subarray(0, 4).toString('ascii') === 'GIF8') return 'gif';
+  // WebM / Matroska EBML header: 1A 45 DF A3
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return 'webm';
+  // MP4 / ISO BMFF: bytes 4..8 === 'ftyp'
+  if (buf.subarray(4, 8).toString('ascii') === 'ftyp') return 'mp4';
+  return null;
+}
+
+function findFailoverMediaFile() {
+  for (const ext of FAILOVER_ALLOWED_EXTS) {
+    const filePath = path.join(DATA_DIR, `failover_media.${ext}`);
+    try {
+      if (fs.existsSync(filePath)) {
+        const st = fs.statSync(filePath);
+        if (st.isFile() && st.size > 0) {
+          return { filePath, ext, kind: ['mp4', 'webm'].includes(ext) ? 'video' : 'image', sizeBytes: st.size, updatedAt: Math.round(st.mtimeMs) };
+        }
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+function getFailoverMediaInfo() {
+  const found = findFailoverMediaFile();
+  if (!found) return null;
+  return { exists: true, ext: found.ext, kind: found.kind, sizeBytes: found.sizeBytes, updatedAt: found.updatedAt };
+}
+
+function clearFailoverMediaFiles() {
+  for (const ext of FAILOVER_ALLOWED_EXTS) {
+    const filePath = path.join(DATA_DIR, `failover_media.${ext}`);
+    try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch (_) {}
+  }
+}
+
+function readBinaryBody(req, maxBytes = MAX_FAILOVER_MEDIA_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error(`File too large (max ${Math.round(maxBytes / (1024 * 1024))} MB).`));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 // SSRF & FFmpeg tee-injection protection
 function isPrivateOrReservedIp(ip) {
   if (!ip) return true;
@@ -304,6 +368,7 @@ function getPublicStatus() {
       active: state.failover.active,
       count: state.failover.count,
     },
+    failoverMedia: getFailoverMediaInfo(),
     targets,
     system: getSystemInfo(),
   };
@@ -334,7 +399,7 @@ function setSecurityHeaders(req, res) {
   } else if (origin) {
     res.setHeader('Access-Control-Allow-Origin', origin);
   }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.setHeader('Access-Control-Max-Age', '86400');
 }
@@ -631,36 +696,85 @@ function spawnFailoverFeeder() {
   state.failover.count += 1;
 
   const safeText = sanitizeFailoverText(state.failover.text);
-  let videoFilterInput;
-  if (state.failover.mode === 'black') {
-    videoFilterInput = 'color=c=black:s=1280x720:r=30';
-  } else if (state.failover.mode === 'bars') {
-    videoFilterInput = 'smptebars=s=1280x720:r=30';
-  } else if (state.failover.mode === 'slate') {
-    videoFilterInput = `color=c=0x0f172a:s=1280x720:r=30,drawtext=text='${safeText}':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=(h-text_h)/2`;
-  } else {
-    // 'animated' — subtle pulsing gradient + animated text (zero asset files needed)
-    videoFilterInput = `color=c=0x0b1020:s=1280x720:r=30,drawbox=x=0:y=h-12:w='mod(t*420,w)':h=12:color=0x6366f1@0.9:t=fill,drawtext=text='${safeText}':fontcolor=white:fontsize=46:x=(w-text_w)/2:y=(h-text_h)/2`;
-  }
+  const customMedia = state.failover.mode === 'video' ? findFailoverMediaFile() : null;
+  let args;
 
-  const args = [
-    '-loglevel', 'warning',
-    '-re',
-    '-f', 'lavfi', '-i', videoFilterInput,
-    '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
-    '-c:v', 'libx264',
-    '-preset', 'ultrafast',
-    '-tune', 'zerolatency',
-    '-pix_fmt', 'yuv420p',
-    '-r', '30',
-    '-g', '60',
-    '-c:a', 'aac',
-    '-ar', '44100',
-    '-ac', '2',
-    '-b:a', '128k',
-    '-f', 'mpegts',
-    'pipe:1',
-  ];
+  if (customMedia) {
+    // Stream uploaded failover video or image on endless loop from VPS disk (DATA_DIR/failover_media.<ext>)
+    const loopArgs = customMedia.kind === 'video'
+      ? ['-stream_loop', '-1', '-re', '-i', customMedia.filePath]
+      : ['-loop', '1', '-re', '-i', customMedia.filePath];
+    args = [
+      '-loglevel', 'warning',
+      ...loopArgs,
+      '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
+      '-map', '0:v:0', '-map', '1:a:0',
+      '-vf', 'scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p',
+      '-c:v', 'libx264',
+      '-preset', 'ultrafast',
+      '-tune', 'zerolatency',
+      '-pix_fmt', 'yuv420p',
+      '-r', '30',
+      '-g', '60',
+      '-c:a', 'aac',
+      '-ar', '44100',
+      '-ac', '2',
+      '-b:a', '128k',
+      '-f', 'mpegts',
+      'pipe:1',
+    ];
+  } else {
+    let videoFilterInput;
+    const mode = state.failover.mode;
+    if (mode === 'black') {
+      videoFilterInput = 'color=c=black:s=1280x720:r=30';
+    } else if (mode === 'bars') {
+      videoFilterInput = 'smptebars=s=1280x720:r=30';
+    } else if (mode === 'slate') {
+      videoFilterInput = `color=c=0x0f172a:s=1280x720:r=30,drawtext=text='${safeText}':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=(h-text_h)/2`;
+    } else if (mode === 'pulse_radar') {
+      videoFilterInput = `color=c=0x090f1d:s=1280x720:r=30,drawbox=x='640-(80+mod(t*140,260))':y='360-(80+mod(t*140,260))':w='(80+mod(t*140,260))*2':h='(80+mod(t*140,260))*2':color=0x38bdf8@0.35:t=3,drawbox=x='640-(40+mod(t*140+130,260))':y='360-(40+mod(t*140+130,260))':w='(40+mod(t*140+130,260))*2':h='(40+mod(t*140+130,260))*2':color=0x6366f1@0.45:t=3,drawtext=text='${safeText}':fontcolor=white:fontsize=44:x=(w-text_w)/2:y=(h-text_h)/2`;
+    } else if (mode === 'cyber_grid') {
+      videoFilterInput = `color=c=0x050814:s=1280x720:r=30,drawgrid=w=64:h=64:t=1:c=0x6366f1@0.28,drawbox=x=0:y='mod(t*220,720)':w=1280:h=6:color=0x22d3ee@0.55:t=fill,drawbox=x=0:y=h-10:w='mod(t*480,w)':h=10:color=0x22d3ee@0.9:t=fill,drawtext=text='${safeText}':fontcolor=0xe0f2fe:fontsize=46:x=(w-text_w)/2:y=(h-text_h)/2`;
+    } else if (mode === 'wave_eq') {
+      const bars = [];
+      for (let i = 0; i < 8; i++) {
+        const bx = 460 + i * 48;
+        bars.push(`drawbox=x=${bx}:y='500-(30+abs(sin(t*4+${i}))*90)':w=30:h='30+abs(sin(t*4+${i}))*90':color=0x818cf8@0.9:t=fill`);
+      }
+      videoFilterInput = `color=c=0x0b1020:s=1280x720:r=30,${bars.join(',')},drawtext=text='${safeText}':fontcolor=white:fontsize=44:x=(w-text_w)/2:y=240`;
+    } else if (mode === 'glitch_tv') {
+      videoFilterInput = `color=c=0x0b0f19:s=1280x720:r=30,drawgrid=w=1280:h=6:t=2:c=0x1e293b@0.65,drawbox=x='mod(t*700,1000)':y='mod(t*310,680)':w=280:h=16:color=0xec4899@0.55:t=fill,drawbox=x='mod(t*530,1040)':y='mod(t*470+120,680)':w=240:h=14:color=0x22d3ee@0.55:t=fill,drawtext=text='${safeText}':fontcolor=white:fontsize=46:x=(w-text_w)/2:y=(h-text_h)/2`;
+    } else if (mode === 'countdown_dot') {
+      const dots = [];
+      for (let i = 0; i < 6; i++) {
+        dots.push(`drawbox=x='640+cos(t*2.6+${i}*1.047)*90-9':y='450+sin(t*2.6+${i}*1.047)*40-9':w=18:h=18:color=0x38bdf8@0.9:t=fill`);
+      }
+      videoFilterInput = `color=c=0x0a0f1f:s=1280x720:r=30,${dots.join(',')},drawtext=text='${safeText}':fontcolor=white:fontsize=46:x=(w-text_w)/2:y=260`;
+    } else {
+      // 'animated' — glowing progress bar + clean message
+      videoFilterInput = `color=c=0x0b1020:s=1280x720:r=30,drawbox=x=0:y=h-12:w='mod(t*420,w)':h=12:color=0x6366f1@0.9:t=fill,drawtext=text='${safeText}':fontcolor=white:fontsize=46:x=(w-text_w)/2:y=(h-text_h)/2`;
+    }
+
+    args = [
+      '-loglevel', 'warning',
+      '-re',
+      '-f', 'lavfi', '-i', videoFilterInput,
+      '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
+      '-c:v', 'libx264',
+      '-preset', 'ultrafast',
+      '-tune', 'zerolatency',
+      '-pix_fmt', 'yuv420p',
+      '-r', '30',
+      '-g', '60',
+      '-c:a', 'aac',
+      '-ar', '44100',
+      '-ac', '2',
+      '-b:a', '128k',
+      '-f', 'mpegts',
+      'pipe:1',
+    ];
+  }
 
   const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
   state.failoverFfmpeg = proc;
@@ -797,8 +911,31 @@ const server = http.createServer(async (req, res) => {
         rtmpUrl: `rtmp://<YOUR_VPS_IP>:${RTMP_INGEST_PORT}/live`,
         streamKey: PAIRING.obsKey,
       },
+      failoverMedia: getFailoverMediaInfo(),
       system: getSystemInfo(),
     });
+  }
+
+  if (pathname === '/api/failover-media' && req.method === 'POST') {
+    try {
+      const buf = await readBinaryBody(req, MAX_FAILOVER_MEDIA_BYTES);
+      if (!buf.length) return sendJson(req, res, 400, { ok: false, error: 'Empty file uploaded.' });
+      const ext = detectFailoverMediaExt(buf);
+      if (!ext || !FAILOVER_ALLOWED_EXTS.includes(ext)) {
+        return sendJson(req, res, 400, { ok: false, error: 'Unsupported format. Use MP4, WebM, PNG, JPG, or GIF.' });
+      }
+      clearFailoverMediaFiles();
+      const dest = path.join(DATA_DIR, `failover_media.${ext}`);
+      fs.writeFileSync(dest, buf, { mode: 0o600 });
+      return sendJson(req, res, 200, { ok: true, failoverMedia: getFailoverMediaInfo() });
+    } catch (err) {
+      return sendJson(req, res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (pathname === '/api/failover-media' && req.method === 'DELETE') {
+    clearFailoverMediaFiles();
+    return sendJson(req, res, 200, { ok: true, failoverMedia: null });
   }
 
   if (pathname === '/api/stream/start' && req.method === 'POST') {
@@ -851,7 +988,7 @@ const server = http.createServer(async (req, res) => {
       state.lastByteSample = { time: Date.now(), bytes: 0 };
       const fo = body.failover || {};
       state.failover = {
-        mode: ['animated', 'black', 'bars', 'slate'].includes(fo.mode) ? fo.mode : 'animated',
+        mode: FAILOVER_MODES.includes(fo.mode) ? fo.mode : 'animated',
         text: sanitizeFailoverText(fo.text),
         timeoutSec: Math.max(3, Math.min(30, parseInt(fo.timeoutSec, 10) || 6)),
         active: false,
