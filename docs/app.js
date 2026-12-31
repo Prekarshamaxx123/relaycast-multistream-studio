@@ -163,6 +163,8 @@ function createDefaultState() {
     layoutLocked: false,
     studioMode: false,
     programSceneId: 'scene_main',
+    lastView: 'home',
+    lastCategory: 'sources',
     chatUrl: '',
     failover: { mode: 'animated', text: 'Reconnecting... Please wait', timeoutSec: 6 },
     slotMedia: { intro: '', break: '', ending: '', failover: '' }, // IndexedDB media IDs per slot
@@ -1002,10 +1004,12 @@ function updateLockAllBtn() {
   btn.textContent = allLocked ? 'Unlock All' : 'Lock All';
 }
 
-// Navigation (Home, Studio, Plugins & Backup, Platforms, VPS)
+// Navigation (Home, Studio, Plugins & Backup, Platforms, VPS, Errors)
 function openView(tab) {
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `tab-${tab}`));
+  appState.lastView = tab;
+  saveState();
   updateHomeProgress();
 }
 document.querySelectorAll('.nav-btn').forEach((btn) => btn.addEventListener('click', () => openView(btn.dataset.tab)));
@@ -1016,6 +1020,8 @@ $('enterStudioBtn').addEventListener('click', () => openView('studio'));
 function openCategory(cat) {
   document.querySelectorAll('.cat-btn').forEach((b) => b.classList.toggle('active', b.dataset.cat === cat));
   document.querySelectorAll('.cat-pane').forEach((p) => p.classList.toggle('active', p.id === `cat-${cat}`));
+  appState.lastCategory = cat;
+  saveState();
 }
 document.querySelectorAll('.cat-btn').forEach((btn) => btn.addEventListener('click', () => openCategory(btn.dataset.cat)));
 
@@ -2918,9 +2924,14 @@ function setBackupMsg(msg) { const el = $('backupStatusMsg'); if (el) el.textCon
 function exportFullBackup() {
   const includeKeys = $('backupIncludeKeys').checked;
   const payload = {
-    format: 'relaycast_full_backup', version: 2, exportedAt: new Date().toISOString(),
-    scenes: appState.scenes, activeSceneId: appState.activeSceneId, plugins: appState.plugins,
-    themeId: appState.themeId, audio: appState.audio, qualityMode: appState.qualityMode,
+    format: 'relaycast_full_backup', version: 3, exportedAt: new Date().toISOString(),
+    scenes: appState.scenes, activeSceneId: appState.activeSceneId, programSceneId: appState.programSceneId,
+    studioMode: appState.studioMode, layoutLocked: appState.layoutLocked,
+    lastView: appState.lastView, lastCategory: appState.lastCategory,
+    plugins: appState.plugins, themeId: appState.themeId, audio: appState.audio,
+    qualityMode: appState.qualityMode, streamMode: appState.streamMode,
+    showWidgetFrames: appState.showWidgetFrames, failover: appState.failover,
+    slotMedia: appState.slotMedia, chatUrl: appState.chatUrl, stats: appState.stats,
     destinations: includeKeys ? appState.destinations : appState.destinations.map(({ key, ...rest }) => ({ ...rest, key: '' })),
   };
   downloadJson(payload, `relaycast-backup-${new Date().toISOString().slice(0, 10)}.json`);
@@ -2960,8 +2971,15 @@ function importAnyBackupOrObs(data) {
   const merge = $('importMergeMode').checked;
   if (data && data.format === 'relaycast_full_backup') {
     if (Array.isArray(data.scenes) && data.scenes.length) {
-      appState.scenes = merge ? [...appState.scenes, ...data.scenes.map((sc) => ({ ...sc, id: uid('scene') }))] : data.scenes;
-      appState.activeSceneId = appState.scenes[0].id;
+      if (merge) {
+        const added = data.scenes.map((sc) => ({ ...sc, id: uid('scene') }));
+        appState.scenes = [...appState.scenes, ...added];
+        appState.activeSceneId = added[0].id;
+      } else {
+        appState.scenes = data.scenes;
+        appState.activeSceneId = data.scenes.some((s) => s.id === data.activeSceneId) ? data.activeSceneId : data.scenes[0].id;
+        appState.programSceneId = data.scenes.some((s) => s.id === data.programSceneId) ? data.programSceneId : appState.activeSceneId;
+      }
     }
     if (Array.isArray(data.plugins)) {
       const safe = data.plugins.filter((p) => !p.url || isSafeHttpUrl(p.url));
@@ -2973,8 +2991,19 @@ function importAnyBackupOrObs(data) {
     }
     if (data.audio) appState.audio = { ...appState.audio, ...data.audio };
     if (data.qualityMode) appState.qualityMode = data.qualityMode;
-    selectedSourceId = null; saveState(); refreshAllUi();
-    setBackupMsg('Full backup imported successfully.'); showToast('Backup imported!', 'ok');
+    if (data.streamMode) appState.streamMode = data.streamMode;
+    if (data.themeId) appState.themeId = data.themeId;
+    if (typeof data.studioMode === 'boolean') appState.studioMode = data.studioMode;
+    if (typeof data.layoutLocked === 'boolean') appState.layoutLocked = data.layoutLocked;
+    if (typeof data.showWidgetFrames === 'boolean') appState.showWidgetFrames = data.showWidgetFrames;
+    if (data.failover) appState.failover = { ...appState.failover, ...data.failover };
+    if (data.slotMedia) appState.slotMedia = { ...appState.slotMedia, ...data.slotMedia };
+    if (typeof data.chatUrl === 'string') appState.chatUrl = data.chatUrl;
+    if (data.stats) appState.stats = { ...appState.stats, ...data.stats };
+    if (data.lastView) appState.lastView = data.lastView;
+    if (data.lastCategory) appState.lastCategory = data.lastCategory;
+    selectedSourceId = null; saveState(); refreshAllUi(); rehydrateMediaBlobs();
+    setBackupMsg('Full backup imported identically.'); showToast('Backup restored!', 'ok');
     return;
   }
   if (data && Array.isArray(data.sources) && (data.scene_order || data.current_scene)) {
@@ -3311,14 +3340,73 @@ function refreshAllUi() {
   }
 }
 refreshAllUi();
+// Restore last active view & studio category so refresh never kicks you back to Home
+if (appState.lastView && document.getElementById(`tab-${appState.lastView}`)) {
+  openView(appState.lastView);
+}
+if (appState.lastCategory && document.getElementById(`cat-${appState.lastCategory}`)) {
+  openCategory(appState.lastCategory);
+}
 
-if (appState.vps.url && appState.vps.code) {
+// Rehydrate IndexedDB photo/GIF blob URLs after refresh (temporary blob: URLs expire on reload)
+async function rehydrateMediaBlobs() {
+  try {
+    for (const sc of appState.scenes) {
+      for (const s of sc.sources) {
+        if (s.type === 'image' && s.props?.mediaId) {
+          const blob = await getVideoBlob(s.props.mediaId);
+          if (blob) s.props.src = URL.createObjectURL(blob);
+        }
+      }
+    }
+    const foId = appState.slotMedia?.failover;
+    if (foId) {
+      const blob = await getVideoBlob(foId);
+      if (blob && (blob.type || '').startsWith('image/')) {
+        const img = new Image();
+        img.src = URL.createObjectURL(blob);
+        slotImageCache.set(foId, img);
+      }
+    }
+  } catch (_) {}
+}
+rehydrateMediaBlobs();
+
+// Flush state reliably before tab hide/unload
+window.addEventListener('beforeunload', saveState);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveState();
+});
+
+// Auto-connect & keep reconnecting to VPS while the tunnel is running
+function tryAutoConnectVps() {
+  if (!appState.vps.url || !appState.vps.code) return;
   vpsFetch('/api/status')
     .then((data) => {
-      appState.vps.connected = true; appState.vps.obsServer = data.obs?.rtmpUrl || ''; appState.vps.obsKey = data.obs?.streamKey || '';
-      saveState(); updateVpsUi(data);
+      const wasOff = !appState.vps.connected;
+      appState.vps.connected = true;
+      appState.vps.obsServer = data.obs?.rtmpUrl || appState.vps.obsServer || '';
+      appState.vps.obsKey = data.obs?.streamKey || appState.vps.obsKey || '';
+      saveState();
+      updateVpsUi(data);
+      if (wasOff) showToast('VPS tunnel connected!', 'ok');
     })
-    .catch(() => { appState.vps.connected = false; updateVpsUi(); });
+    .catch(() => {
+      if (appState.vps.connected) {
+        appState.vps.connected = false;
+        updateVpsUi();
+      }
+    });
+}
+
+if (appState.vps.url && appState.vps.code) {
+  tryAutoConnectVps();
 } else {
   updateVpsUi();
 }
+// Periodically retry pairing while offline so restarting tunnel reconnects automatically
+setInterval(() => {
+  if (appState.vps.url && appState.vps.code && !appState.vps.connected) {
+    tryAutoConnectVps();
+  }
+}, 15000);
