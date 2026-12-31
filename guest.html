@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RelayCast — Join as Co-Host</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236366f1'/%3E%3Ccircle cx='16' cy='16' r='5' fill='white'/%3E%3C/svg%3E" />
+  <style>
+    :root { --bg:#070b14; --card:#0f172a; --line:rgba(148,163,184,0.2); --text:#f8fafc; --muted:#94a3b8; --accent:#6366f1; --ok:#22c55e; --warn:#f59e0b; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; font-family:Inter,system-ui,-apple-system,sans-serif; color:var(--text); background:radial-gradient(circle at top,#1a2245,var(--bg) 65%); display:flex; align-items:center; justify-content:center; padding:18px; }
+    .shell { width:100%; max-width:540px; background:rgba(15,23,42,0.92); border:1px solid var(--line); border-radius:20px; padding:22px; box-shadow:0 28px 70px rgba(0,0,0,0.55); }
+    .head { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+    .brand { display:flex; align-items:center; gap:10px; }
+    .logo { width:34px; height:34px; border-radius:10px; background:linear-gradient(135deg,#6366f1,#38bdf8); display:flex; align-items:center; justify-content:center; }
+    .brand h1 { margin:0; font-size:1.05rem; }
+    .brand small { color:var(--muted); font-size:0.74rem; display:block; }
+    .pill { display:inline-flex; align-items:center; gap:6px; font-size:0.72rem; font-weight:700; padding:5px 10px; border-radius:99px; background:rgba(148,163,184,0.14); color:var(--muted); }
+    .pill .dot { width:7px; height:7px; border-radius:50%; background:currentColor; }
+    .pill.live { background:rgba(34,197,94,0.18); color:var(--ok); }
+    .pill.wait { background:rgba(245,158,11,0.18); color:var(--warn); }
+    .preview-box { position:relative; aspect-ratio:16/9; background:#050814; border:1px solid var(--line); border-radius:14px; overflow:hidden; margin-bottom:14px; display:flex; align-items:center; justify-content:center; }
+    video { width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
+    .cam-off { position:absolute; color:var(--muted); font-size:0.86rem; text-align:center; padding:12px; }
+    .controls { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:14px; }
+    button { border:1px solid var(--line); background:#1e293b; color:var(--text); font-weight:700; font-size:0.86rem; border-radius:12px; padding:11px 14px; cursor:pointer; transition:transform .12s,background .15s,border-color .15s; }
+    button:hover { border-color:#64748b; }
+    button:active { transform:scale(0.98); }
+    button.primary { background:linear-gradient(135deg,#6366f1,#4f46e5); border-color:transparent; color:#fff; width:100%; }
+    button.ok { background:var(--ok); border-color:transparent; color:#052e16; }
+    textarea { width:100%; min-height:70px; background:#070b14; color:var(--text); border:1px solid var(--line); border-radius:12px; padding:10px; font-size:0.74rem; font-family:ui-monospace,monospace; resize:vertical; margin:8px 0; }
+    .step { background:rgba(2,6,23,0.45); border:1px solid var(--line); border-radius:14px; padding:12px; margin-top:10px; }
+    .step-title { font-size:0.8rem; font-weight:700; margin-bottom:6px; display:flex; align-items:center; gap:8px; }
+    .num { width:20px; height:20px; border-radius:50%; background:rgba(99,102,241,0.28); color:#c7d2fe; display:inline-flex; align-items:center; justify-content:center; font-size:0.7rem; }
+    .hidden { display:none !important; }
+    .msg { font-size:0.78rem; color:var(--muted); margin-top:8px; text-align:center; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="head">
+      <div class="brand">
+        <div class="logo"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4"/></svg></div>
+        <div><h1>Join as Co-Host</h1><small>Encrypted direct P2P WebRTC video</small></div>
+      </div>
+      <span class="pill" id="statusPill"><span class="dot"></span><span id="statusText">Ready</span></span>
+    </div>
+
+    <div class="preview-box">
+      <video id="localPreview" autoplay muted playsinline></video>
+      <div class="cam-off" id="camOffHint">Enable your Camera &amp; Mic below</div>
+    </div>
+
+    <div class="controls">
+      <button id="toggleCamBtn">Camera: Off</button>
+      <button id="toggleMicBtn">Mic: Off</button>
+    </div>
+
+    <div class="step">
+      <div class="step-title"><span class="num">1</span><span>Host Invite Code</span></div>
+      <textarea id="offerInput" placeholder="Paste Host Invite Code (auto-filled when opening link)..."></textarea>
+      <button class="primary" id="joinBtn">Join Stream &amp; Generate Reply Code</button>
+    </div>
+
+    <div class="step hidden" id="replyStep">
+      <div class="step-title"><span class="num">2</span><span>Send this Reply Code to Host</span></div>
+      <textarea id="answerOutput" readonly></textarea>
+      <button class="primary ok" id="copyAnswerBtn">Copy Reply Code</button>
+    </div>
+
+    <div class="msg" id="msgLine">Your video connects directly to the host browser (never stored online).</div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let localStream = null, pc = null, camOn = false, micOn = false;
+
+    // Auto-fill invite code from URL hash (#offer=...)
+    const rawHash = location.hash.replace(/^#/, '');
+    const hashParams = new URLSearchParams(rawHash);
+    const offerFromUrl = hashParams.get('offer') || (rawHash && !rawHash.includes('=') ? rawHash : '');
+    if (offerFromUrl) {
+      $('offerInput').value = decodeURIComponent(offerFromUrl);
+      $('msgLine').textContent = 'Invite loaded! Turn on your camera & click Join Stream.';
+    }
+
+    function setPill(mode, txt) {
+      const p = $('statusPill');
+      p.className = 'pill ' + (mode || '');
+      $('statusText').textContent = txt;
+    }
+
+    async function ensureMedia() {
+      if (localStream) return localStream;
+      localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      $('localPreview').srcObject = localStream;
+      $('camOffHint').classList.add('hidden');
+      camOn = true; micOn = true;
+      $('toggleCamBtn').textContent = 'Camera: ON';
+      $('toggleMicBtn').textContent = 'Mic: ON';
+      return localStream;
+    }
+
+    $('toggleCamBtn').addEventListener('click', async () => {
+      try {
+        await ensureMedia();
+        camOn = !camOn;
+        localStream.getVideoTracks().forEach((t) => { t.enabled = camOn; });
+        $('toggleCamBtn').textContent = camOn ? 'Camera: ON' : 'Camera: Muted';
+      } catch (e) { $('msgLine').textContent = 'Camera error: ' + e.message; }
+    });
+
+    $('toggleMicBtn').addEventListener('click', async () => {
+      try {
+        await ensureMedia();
+        micOn = !micOn;
+        localStream.getAudioTracks().forEach((t) => { t.enabled = micOn; });
+        $('toggleMicBtn').textContent = micOn ? 'Mic: ON' : 'Mic: Muted';
+      } catch (e) { $('msgLine').textContent = 'Mic error: ' + e.message; }
+    });
+
+    $('joinBtn').addEventListener('click', async () => {
+      const raw = $('offerInput').value.trim();
+      if (!raw) { $('msgLine').textContent = 'Paste the host invite code first.'; return; }
+      try {
+        setPill('wait', 'Preparing...');
+        await ensureMedia();
+        const offerDesc = JSON.parse(decodeURIComponent(escape(atob(raw))));
+        if (pc) pc.close();
+        pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        localStream.getTracks().forEach((tr) => pc.addTrack(tr, localStream));
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'connected') { setPill('live', 'Connected'); $('msgLine').textContent = 'You are LIVE with the host!'; }
+          else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') setPill('wait', 'Reconnecting');
+        };
+        await pc.setRemoteDescription(offerDesc);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await new Promise((resolve) => {
+          if (pc.iceGatheringState === 'complete') return resolve();
+          const t = setTimeout(resolve, 2500);
+          pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); resolve(); } };
+        });
+        const code = btoa(unescape(encodeURIComponent(JSON.stringify(pc.localDescription))));
+        $('answerOutput').value = code;
+        $('replyStep').classList.remove('hidden');
+        setPill('wait', 'Send Reply');
+        $('msgLine').textContent = 'Reply ready! Copy it and send back to the host.';
+      } catch (err) {
+        setPill('', 'Error');
+        $('msgLine').textContent = 'Could not join: ' + err.message;
+      }
+    });
+
+    $('copyAnswerBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('answerOutput').value);
+        $('copyAnswerBtn').textContent = 'Copied! Send to Host';
+        setTimeout(() => { $('copyAnswerBtn').textContent = 'Copy Reply Code'; }, 2200);
+      } catch (_) {
+        $('answerOutput').select();
+      }
+    });
+  </script>
+</body>
+</html>
