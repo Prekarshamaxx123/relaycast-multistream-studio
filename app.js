@@ -14,6 +14,8 @@ let drawModeOn = false;
 let drawingNow = false;
 let copiedSourceStyle = null;
 const sourceAnimStart = new Map(); // sourceId -> timestamp for entrance animation
+const websiteTabStreams = new Map(); // sourceId -> { stream, video } for real canvas green-screen capture
+const websiteFrameEls = new Map();   // sourceId -> { wrap, frame, url }
 
 const PRESETS = {
   youtube: 'rtmp://a.rtmp.youtube.com/live2',
@@ -2675,6 +2677,9 @@ function renderSource(s, isExportFrame) {
       sampleSpectrumBins,
       baseW: BASE_W,
       baseH: BASE_H,
+      isExportFrame,
+      websiteTabStreams,
+      getChromaKeyedCanvas,
       liveDurationSec: live.active && live.startedAt ? Math.floor((Date.now() - live.startedAt) / 1000) : 0,
     });
   } else if (s.type === 'widget' && !isExportFrame && appState.showWidgetFrames) {
@@ -2799,6 +2804,7 @@ function renderStage() {
   }
   renderLiveFx(ctx);
   ctx.restore();
+  syncWebsiteIframes();
 
   // Render PROGRAM monitor independently when Studio Mode is ON
   if (appState.studioMode && pCtx) {
@@ -4387,6 +4393,80 @@ function renderInspector() {
     addSelect('Frame Shape', p.shape || 'rounded', shapeOptions, (v) => { p.shape = v; });
     addColor('Border Color', p.borderColor || '#22c55e', (v) => { p.borderColor = v; });
     addSlider('Border Width', Number(p.borderWidth) || 3, 0, 16, 1, 'px', (v) => { p.borderWidth = v; });
+  } else if (s.type === 'website') {
+    addSection('Website URL (Live Embed)');
+    addField('Website URL (https://)', `<input type="url" value="${escapeHtml(p.url || '')}" placeholder="https://example.com" />`).addEventListener('change', (e) => {
+      const val = e.target.value.trim();
+      if (!val || isSafeHttpUrl(val)) { p.url = val; saveState(); showToast(val ? 'Website URL updated!' : 'URL cleared.', 'ok'); }
+      else showToast('URL must start with https:// or http://', 'warn');
+    });
+    const wRow = document.createElement('div');
+    wRow.className = 'row-gap'; wRow.style.marginBottom = '6px';
+    wRow.innerHTML = `<button type="button" class="btn btn-xs btn-ghost" id="webOpenBtn" style="flex:1;">Open Tab</button><button type="button" class="btn btn-xs btn-ghost" id="webReloadBtn" style="flex:1;">Reload</button>`;
+    wRow.querySelector('#webOpenBtn').addEventListener('click', () => {
+      if (p.url && isSafeHttpUrl(p.url)) window.open(p.url, '_blank', 'noopener,noreferrer');
+      else showToast('Enter a valid https:// URL first.', 'warn');
+    });
+    wRow.querySelector('#webReloadBtn').addEventListener('click', () => {
+      const entry = websiteFrameEls.get(s.id);
+      if (entry && p.url && isSafeHttpUrl(p.url)) { entry.frame.src = p.url; showToast('Reloaded website!', 'info'); }
+    });
+    dyn.appendChild(wRow);
+    addCheck('Interactive Mode (Click Website)', !!p.interactive, (v) => { p.interactive = v; });
+    addSlider('Zoom %', Number(p.zoom ?? 100), 40, 200, 5, '%', (v) => { p.zoom = v; });
+    addSelect('Frame Shape', p.shape || 'rounded', shapeOptions, (v) => { p.shape = v; });
+    addSlider('Border Width', Number(p.borderWidth ?? 2), 0, 16, 1, 'px', (v) => { p.borderWidth = v; });
+    addColor('Border Color', p.borderColor || '#38bdf8', (v) => { p.borderColor = v; });
+
+    addSection('Green Screen / BG Removal');
+    const note = document.createElement('p');
+    note.className = 'muted tiny';
+    note.style.margin = '0 0 6px';
+    note.textContent = 'For real green-screen removal that viewers see LIVE (and sites blocking iframes), click Open Tab → Capture Tab below.';
+    dyn.appendChild(note);
+    const capBtn = document.createElement('button');
+    capBtn.type = 'button';
+    const isCap = websiteTabStreams.has(s.id);
+    capBtn.className = `btn btn-xs ${isCap ? 'btn-danger-ghost' : 'btn-primary'} full`;
+    capBtn.style.marginBottom = '6px';
+    capBtn.textContent = isCap ? 'Stop Tab Capture' : 'Capture Tab (True Green Screen)';
+    capBtn.addEventListener('click', async () => {
+      if (websiteTabStreams.has(s.id)) {
+        const old = websiteTabStreams.get(s.id);
+        try { old.stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        try { old.video.remove(); } catch (_) {}
+        websiteTabStreams.delete(s.id);
+        renderInspector();
+        showToast('Tab capture stopped.', 'info');
+        return;
+      }
+      if (!navigator.mediaDevices?.getDisplayMedia) return showToast('Tab capture unavailable in this browser.', 'err');
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: false });
+        const vTrack = stream.getVideoTracks()[0];
+        if (vTrack && 'contentHint' in vTrack) { try { vTrack.contentHint = 'detail'; } catch (_) {} }
+        const vid = document.createElement('video');
+        vid.muted = true; vid.playsInline = true; vid.autoplay = true;
+        vid.srcObject = stream;
+        ($('mediaSink') || document.body).appendChild(vid);
+        await vid.play().catch(() => {});
+        websiteTabStreams.set(s.id, { stream, video: vid });
+        p.chromaEnabled = true;
+        saveState();
+        vTrack.addEventListener('ended', () => {
+          websiteTabStreams.delete(s.id);
+          try { vid.remove(); } catch (_) {}
+          renderInspector();
+        });
+        renderInspector();
+        showToast('Tab captured! Green screen removal is now LIVE.', 'ok');
+      } catch (err) {
+        showToast(err.name === 'NotAllowedError' ? 'Capture cancelled.' : `Capture error: ${err.message}`, 'warn');
+      }
+    });
+    dyn.appendChild(capBtn);
+    addSelect('Iframe BG Blend', p.blendBg || 'normal', [['normal', 'Normal'], ['screen', 'Remove Black BG (Screen)'], ['multiply', 'Remove White BG (Multiply)']], (v) => { p.blendBg = v; });
+    addChromaBlock('Enable Green Screen (Chroma)');
   }
 
   // UNIVERSAL SOURCE TOOLS (Align, Copy/Paste Style, Group, Blend Mode, Shadow/Glow, Entrance Anim)
@@ -5995,6 +6075,61 @@ document.querySelectorAll('[data-remote-gift]').forEach((b) => b.addEventListene
 document.querySelectorAll('[data-remote-sfx]').forEach((b) => b.addEventListener('click', () => { if (typeof playSfx === 'function') playSfx(b.dataset.remoteSfx); }));
 if (new URLSearchParams(window.location.search).get('remote') === '1') {
   openRemoteMode(true);
+}
+
+// Synchronize live positioned <iframe> overlays for Website URL sources (only when NOT captured to canvas)
+function syncWebsiteIframes() {
+  const host = $('websiteLayerHost');
+  if (!host) return;
+  const sc = activeScene();
+  const activeIds = new Set();
+  const showIframes = !previewFailover && sc;
+  if (showIframes) {
+    for (const s of sc.sources) {
+      if (s.type !== 'website' || !s.visible) continue;
+      const p = s.props || {};
+      if (!p.url || !isSafeHttpUrl(p.url) || websiteTabStreams.has(s.id)) continue;
+      activeIds.add(s.id);
+      let entry = websiteFrameEls.get(s.id);
+      if (!entry) {
+        const wrap = document.createElement('div');
+        wrap.className = 'website-embed-wrap';
+        const frame = document.createElement('iframe');
+        frame.className = 'website-embed-frame';
+        frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
+        frame.setAttribute('referrerpolicy', 'no-referrer');
+        frame.src = p.url;
+        wrap.appendChild(frame);
+        host.appendChild(wrap);
+        entry = { wrap, frame, url: p.url };
+        websiteFrameEls.set(s.id, entry);
+      }
+      if (entry.url !== p.url) { entry.url = p.url; entry.frame.src = p.url; }
+      const wrap = entry.wrap;
+      const zoom = Math.max(0.4, Math.min(2, (Number(p.zoom) || 100) / 100));
+      wrap.style.left = `${(s.x / BASE_W) * 100}%`;
+      wrap.style.top = `${(s.y / BASE_H) * 100}%`;
+      wrap.style.width = `${(s.w / BASE_W) * 100}%`;
+      wrap.style.height = `${(s.h / BASE_H) * 100}%`;
+      wrap.style.opacity = String(Math.max(0, Math.min(1, (s.opacity ?? 100) / 100)));
+      wrap.style.transform = s.rotation ? `rotate(${s.rotation}deg)` : '';
+      wrap.style.borderRadius = p.shape === 'circle' ? '50%' : p.shape === 'pill' ? '999px' : p.shape === 'rect' ? '0' : '12px';
+      wrap.style.border = Number(p.borderWidth) > 0 ? `${Math.max(1, Math.round(Number(p.borderWidth) * 0.6))}px solid ${p.borderColor || '#38bdf8'}` : 'none';
+      wrap.style.mixBlendMode = p.blendBg === 'screen' ? 'screen' : p.blendBg === 'multiply' ? 'multiply' : 'normal';
+      wrap.classList.toggle('interactive', !!p.interactive);
+      entry.frame.style.width = `${100 / zoom}%`;
+      entry.frame.style.height = `${100 / zoom}%`;
+      entry.frame.style.transform = `scale(${zoom})`;
+      // Visual chroma indicator hint for iframe-only preview (real pixel removal uses Capture Tab)
+      entry.frame.style.filter = p.chromaEnabled ? 'contrast(1.06) saturate(1.05)' : '';
+    }
+  }
+  for (const [id, entry] of websiteFrameEls.entries()) {
+    if (!activeIds.has(id)) {
+      try { entry.wrap.remove(); } catch (_) {}
+      websiteFrameEls.delete(id);
+    }
+  }
 }
 
 // Register PWA Service Worker (installable desktop/mobile web app, network-first updates)

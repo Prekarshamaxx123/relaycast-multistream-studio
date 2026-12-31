@@ -83,12 +83,14 @@
         return { name: 'QR Code', x: 1080, y: 40, w: 160, h: 184, props: { url: 'https://youtube.com', label: 'Scan to Follow' } };
       case 'guest':
         return { name: 'Guest Camera', x: 920, y: 120, w: 320, h: 180, props: { label: 'GUEST', borderColor: '#22c55e', borderWidth: 3, shape: 'rounded' } };
+      case 'website':
+        return { name: 'Website URL', x: 80, y: 80, w: 480, h: 270, props: { url: '', interactive: false, zoom: 100, blendBg: 'normal', borderColor: '#38bdf8', borderWidth: 2, shape: 'rounded', chromaEnabled: false, chromaColor: '#00ff00', chromaSimilarity: 85, chromaSmoothness: 24 } };
       default:
         return null;
     }
   }
 
-  const EXTRA_TYPES = ['clock', 'slideshow', 'visualizer', 'blurbox', 'badge', 'livepill', 'progress', 'codebox', 'stopwatch', 'shape', 'qr', 'guest'];
+  const EXTRA_TYPES = ['clock', 'slideshow', 'visualizer', 'blurbox', 'badge', 'livepill', 'progress', 'codebox', 'stopwatch', 'shape', 'qr', 'guest', 'website'];
   function isExtraType(type) { return EXTRA_TYPES.includes(type); }
 
   function renderExtraSource(ctx, s, helpers) {
@@ -458,6 +460,41 @@
         ctx.fillText(p.label.slice(0, 12), s.x + 14, s.y + s.h - 12);
       }
       ctx.restore();
+      return true;
+    }
+
+    if (s.type === 'website') {
+      const cap = helpers.websiteTabStreams?.get(s.id);
+      if (cap && cap.video && cap.video.readyState >= 2 && cap.video.videoWidth > 0) {
+        ctx.save();
+        rrect(ctx, s.x, s.y, s.w, s.h, p.shape === 'rect' ? 0 : p.shape === 'circle' ? Math.min(s.w, s.h) / 2 : 12);
+        ctx.clip();
+        if (p.chromaEnabled && helpers.getChromaKeyedCanvas) {
+          const keyed = helpers.getChromaKeyedCanvas(cap.video, p.chromaColor || '#00ff00', p.chromaSimilarity ?? 85, p.chromaSmoothness ?? 24);
+          ctx.drawImage(keyed, s.x, s.y, s.w, s.h);
+        } else {
+          ctx.drawImage(cap.video, s.x, s.y, s.w, s.h);
+        }
+        ctx.restore();
+      } else if (!p.url && !helpers.isExportFrame) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        rrect(ctx, s.x, s.y, s.w, s.h, p.shape === 'rect' ? 0 : 12); ctx.fill();
+        ctx.strokeStyle = p.borderColor || '#38bdf8'; ctx.lineWidth = 2; ctx.setLineDash([7, 5]); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = '#e0f2fe'; ctx.font = '700 15px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('Website URL Source', s.x + s.w / 2, s.y + s.h / 2 - 12);
+        ctx.fillStyle = '#94a3b8'; ctx.font = '500 12px Inter, system-ui, sans-serif';
+        ctx.fillText('Paste URL or Capture Tab in Edit panel', s.x + s.w / 2, s.y + s.h / 2 + 12);
+        ctx.restore();
+      }
+      if (Number(p.borderWidth) > 0 && !p.chromaEnabled) {
+        ctx.save();
+        ctx.strokeStyle = p.borderColor || '#38bdf8'; ctx.lineWidth = Number(p.borderWidth);
+        rrect(ctx, s.x, s.y, s.w, s.h, p.shape === 'rect' ? 0 : p.shape === 'circle' ? Math.min(s.w, s.h) / 2 : 12);
+        ctx.stroke();
+        ctx.restore();
+      }
       return true;
     }
 
