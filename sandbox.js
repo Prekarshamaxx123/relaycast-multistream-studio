@@ -209,6 +209,96 @@
     })();`;
   }
 
+  function buildChromaBridge(initialChroma) {
+    // Runs inside the overlay document itself so Chromium executes the SVG chroma-key filter
+    // on the real DOM (Chromium ignores filter:url(#...) applied from parent onto an <iframe>).
+    const initJson = JSON.stringify(initialChroma || null).replace(/</g, '\\u003c');
+    return `(function(){
+      var SVG_NS = 'http://www.w3.org/2000/svg';
+      var STYLE_ID = 'rc-chroma-inner-style';
+      var SVG_ID = 'rc-chroma-inner-svg';
+      var FILTER_ID = 'rc-chroma-inner-filter';
+      function parseRgb(hex){
+        var c = String(hex || '#00ff00').replace('#','');
+        if (c.length === 3) c = c[0]+c[0]+c[1]+c[1]+c[2]+c[2];
+        var n = parseInt(c, 16);
+        if (isNaN(n)) return { r: 0, g: 255, b: 0 };
+        return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+      }
+      function table(kb){
+        var k = Math.max(0, Math.min(255, kb)) / 255;
+        var out = [];
+        for (var i = 0; i < 65; i++) out.push(Math.abs(i / 64 - k).toFixed(4));
+        return out.join(' ');
+      }
+      function ensureStyle(){
+        var st = document.getElementById(STYLE_ID);
+        if (st) return st;
+        st = document.createElement('style');
+        st.id = STYLE_ID;
+        st.textContent =
+          'html.rc-chroma-on, html.rc-chroma-on body { background: transparent !important; background-color: transparent !important; background-image: none !important; }' +
+          'body.rc-chroma-apply { filter: url(#' + FILTER_ID + ') !important; }';
+        (document.head || document.documentElement).appendChild(st);
+        return st;
+      }
+      function applyChroma(cfg){
+        var on = !!(cfg && cfg.enabled);
+        var root = document.documentElement;
+        if (!on) {
+          if (root) root.classList.remove('rc-chroma-on');
+          if (document.body) document.body.classList.remove('rc-chroma-apply');
+          var oldSvg = document.getElementById(SVG_ID);
+          if (oldSvg) oldSvg.remove();
+          return;
+        }
+        ensureStyle();
+        var rgb = parseRgb(cfg.color);
+        var sim = Number(cfg.similarity != null ? cfg.similarity : 85);
+        var smRaw = Math.max(1, Number(cfg.smoothness != null ? cfg.smoothness : 24));
+        var t = Math.max(0, sim / 255) * 1.15;
+        var sm = Math.max(0.01, (smRaw / 255) * 1.15);
+        var slope = (1 / sm).toFixed(4);
+        var offset = (-t / sm).toFixed(4);
+        var svg = document.getElementById(SVG_ID);
+        if (!svg) {
+          svg = document.createElementNS(SVG_NS, 'svg');
+          svg.id = SVG_ID;
+          svg.setAttribute('width', '0');
+          svg.setAttribute('height', '0');
+          svg.setAttribute('aria-hidden', 'true');
+          svg.style.cssText = 'position:fixed;left:-9999px;top:-9999px;pointer-events:none;';
+          (root || document.body).appendChild(svg);
+        }
+        svg.innerHTML =
+          '<defs><filter id="' + FILTER_ID + '" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">' +
+          '<feComponentTransfer in="SourceGraphic" result="diff">' +
+          '<feFuncR type="table" tableValues="' + table(rgb.r) + '"/>' +
+          '<feFuncG type="table" tableValues="' + table(rgb.g) + '"/>' +
+          '<feFuncB type="table" tableValues="' + table(rgb.b) + '"/>' +
+          '<feFuncA type="identity"/>' +
+          '</feComponentTransfer>' +
+          '<feColorMatrix in="diff" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ' + slope + ' ' + slope + ' ' + slope + ' 0 ' + offset + '" result="alphaMask"/>' +
+          '<feComposite in="SourceGraphic" in2="alphaMask" operator="in"/>' +
+          '</filter></defs>';
+        if (root) root.classList.add('rc-chroma-on');
+        if (document.body) document.body.classList.add('rc-chroma-apply');
+      }
+      var __lastCfg = ${initJson};
+      function applyWhenReady(){
+        if (__lastCfg) applyChroma(__lastCfg);
+      }
+      if (document.body) applyWhenReady();
+      document.addEventListener('DOMContentLoaded', applyWhenReady);
+      window.addEventListener('message', function(ev){
+        if (ev.source !== window.parent) return;
+        if (!ev.data || ev.data.type !== 'rc-chroma') return;
+        __lastCfg = ev.data;
+        applyChroma(__lastCfg);
+      });
+    })();`;
+  }
+
   function buildFetchShim(fileMap, entryDir) {
     // Only include non-HTML/CSS/JS or JSON/data assets + everything for dynamic fetch/XHR/img fallback
     const mapObj = {};
@@ -378,7 +468,9 @@
     })();`;
   }
 
-  function renderBundle(payload) {
+  let innerFrame = null;
+
+  function renderBundle(payload, initialChroma) {
     let html = '';
     let entryPath = 'index.html';
     const rawFiles = (payload && payload.files) || {};
@@ -500,26 +592,40 @@
       }
     });
 
-    // Inject storage shim (+ fetch / XHR / dynamic asset resolver) at the very top of <head>
+    // Inject storage shim + inner chroma bridge (+ fetch / XHR / dynamic asset resolver) at the very top of <head>
     const head = doc.head || doc.insertBefore(doc.createElement('head'), doc.body);
     const shim = doc.createElement('script');
-    shim.textContent = fileMap.size > 0 ? buildFetchShim(fileMap, baseDir) : buildStorageShim();
+    shim.textContent = (fileMap.size > 0 ? buildFetchShim(fileMap, baseDir) : buildStorageShim()) + buildChromaBridge(initialChroma);
     head.insertBefore(shim, head.firstChild);
 
     const finalHtml = '<!doctype html>\n' + doc.documentElement.outerHTML;
-    document.open();
-    document.write(finalHtml);
-    document.close();
+    // Render inside a full-bleed srcdoc iframe instead of document.open()/document.write()
+    // because Chromium renders document.write() blank inside opaque-origin sandboxes
+    // (allow-scripts allow-forms without allow-same-origin), AND keeps sandbox.html's relaxed CSP
+    // while keeping the parent studio's strict CSP and stream keys completely isolated.
+    document.body.innerHTML = '';
+    document.body.style.cssText = 'margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;background:transparent;';
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;display:block;';
+    frame.srcdoc = finalHtml;
+    document.body.appendChild(frame);
+    innerFrame = frame;
   }
 
   window.addEventListener('message', (ev) => {
-    if (rendered) return;
     if (ev.source !== window.parent) return;
     const data = ev.data;
-    if (!data || data.type !== 'rc-render-local') return;
+    if (!data) return;
+    if (data.type === 'rc-chroma') {
+      try { innerFrame?.contentWindow?.postMessage(data, '*'); } catch (_) {}
+      return;
+    }
+    if (rendered || data.type !== 'rc-render-local') return;
     rendered = true;
     try {
-      renderBundle(data.bundle);
+      renderBundle(data.bundle, data.chroma || null);
     } catch (err) {
       document.body.innerHTML = `<pre style="color:#fca5a5;background:#1e1b2e;padding:12px;font:12px monospace;white-space:pre-wrap;">Local HTML error: ${String(err && err.message || err)}</pre>`;
     }
