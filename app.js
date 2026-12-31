@@ -279,6 +279,7 @@ function drawScrollingStrip(targetCtx, sourceId, x, y, w, h, opts) {
 let previewFailover = false;
 let previewTemplateScene = null; // Preview a default Intro template on the canvas WITHOUT adding it to Scenes!
 let currentFailoverCount = 0;
+let vpsFailoverMedia = null; // { exists, ext, kind, sizeBytes, updatedAt } reported by VPS
 let showSafeGrid = false;
 let snapGuideX = false;
 let snapGuideY = false;
@@ -989,9 +990,16 @@ function renderMediaSlots(items = []) {
           slotImageCache.set(e.target.value, img);
         }
       }
+      if (key === 'failover') {
+        syncFailoverMediaSelect(items);
+        renderFailoverStorageStatus(items);
+      }
       showToast(`Updated ${key} media slot.`, 'ok');
     });
   });
+
+  syncFailoverMediaSelect(items);
+  renderFailoverStorageStatus(items);
 
   box.querySelectorAll('[data-run-slot]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -2769,9 +2777,44 @@ function renderSceneInto(targetCtx, targetCanvas, scene, isExport) {
   targetCtx.drawImage(programOffCanvas, 0, 0, BASE_W, BASE_H);
 }
 
+function syncFailoverMediaSelect(items = []) {
+  const sel = $('failoverMediaSelect');
+  if (!sel) return;
+  const selectedId = (appState.slotMedia || {}).failover || '';
+  const visualItems = items.filter((it) => ['video', 'photo', 'gif'].includes(it.kind || 'video'));
+  sel.innerHTML = ['<option value="">None (use animation above)</option>']
+    .concat(visualItems.map((it) => {
+      const k = (it.kind || 'video').toUpperCase();
+      const mb = it.size ? ` • ${(it.size / (1024 * 1024)).toFixed(1)} MB` : '';
+      return `<option value="${escapeHtml(it.id)}" ${it.id === selectedId ? 'selected' : ''}>[${k}] ${escapeHtml(it.name)}${mb}</option>`;
+    }))
+    .join('');
+}
+
+function renderFailoverStorageStatus(items = null) {
+  const box = $('failoverStorageStatus');
+  if (!box) return;
+  const selectedId = (appState.slotMedia || {}).failover || '';
+  const localItem = selectedId && Array.isArray(items) ? items.find((x) => x.id === selectedId) : null;
+  const localLabel = selectedId
+    ? (localItem ? `${escapeHtml(localItem.name)} (${((localItem.size || 0) / (1024 * 1024)).toFixed(1)} MB)` : 'Linked in Browser IndexedDB')
+    : 'None selected yet';
+  const vpsLabel = vpsFailoverMedia?.exists
+    ? `Uploaded (.${escapeHtml(vpsFailoverMedia.ext)}, ${((vpsFailoverMedia.sizeBytes || 0) / (1024 * 1024)).toFixed(1)} MB)`
+    : (appState.vps.connected ? 'Not uploaded yet (max 25 MB)' : 'Connect VPS to sync copy');
+  box.innerHTML = `<strong>Where saved:</strong><br/>` +
+    `• Local: <strong>${localLabel}</strong> (<code>IndexedDB: relaycast_media_db</code>)<br/>` +
+    `• VPS: <strong>${vpsLabel}</strong> (<code>DATA_DIR/failover_media.*</code>)<br/>` +
+    `• Settings: Browser <code>localStorage</code>`;
+}
+
 function renderFailoverPreview() {
+  const mode = appState.failover.mode || 'animated';
+  const text = appState.failover.text || 'Reconnecting... Please wait';
   const customId = (appState.slotMedia || {}).failover || '';
-  if (customId) {
+
+  // Only show custom uploaded media when mode is 'video' (or if user explicitly selects it via Use Video)
+  if (mode === 'video' && customId) {
     const cachedVid = videoPlayerCache.get(customId);
     const cachedImg = slotImageCache.get(customId);
     if (cachedVid && cachedVid.readyState >= 2 && cachedVid.videoWidth > 0) {
@@ -2782,36 +2825,145 @@ function renderFailoverPreview() {
       ctx.drawImage(cachedImg, 0, 0, BASE_W, BASE_H);
       return;
     }
-    // Kick off lazy load if not cached yet
     if (!videoLoadingSet.has(customId)) {
-      getVideoPlayer({ props: { videoId: customId, loop: true, muted: true } });
+      getVideoBlob(customId).then((blob) => {
+        if (!blob) return;
+        if ((blob.type || '').startsWith('image/')) {
+          const img = new Image();
+          img.src = URL.createObjectURL(blob);
+          slotImageCache.set(customId, img);
+        } else {
+          getVideoPlayer({ props: { videoId: customId, loop: true, muted: true } });
+        }
+      });
     }
   }
-  const mode = appState.failover.mode || 'animated';
-  const text = appState.failover.text || 'Reconnecting... Please wait';
+
+  const t = tickerOffset * 0.04;
   if (mode === 'black') {
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, BASE_W, BASE_H);
-  } else if (mode === 'bars') {
+    return;
+  }
+  if (mode === 'bars') {
     const colors = ['#cbd5e1', '#eab308', '#06b6d4', '#22c55e', '#d946ef', '#ef4444', '#2563eb'];
     const bw = BASE_W / colors.length;
     colors.forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(i * bw, 0, bw + 1, BASE_H); });
-  } else {
-    ctx.fillStyle = mode === 'slate' ? '#0f172a' : '#0b1020';
-    ctx.fillRect(0, 0, BASE_W, BASE_H);
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 46px Inter, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(text, BASE_W / 2, BASE_H / 2 + 10);
-    ctx.font = '500 20px Inter, system-ui, sans-serif';
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText('FAILOVER PREVIEW — Stream stays live while reconnecting', BASE_W / 2, BASE_H / 2 + 54);
-    ctx.textAlign = 'left';
-    if (mode === 'animated') {
-      const barW = (tickerOffset * 6) % BASE_W;
-      ctx.fillStyle = '#6366f1';
-      ctx.fillRect(0, BASE_H - 12, barW, 12);
+    return;
+  }
+
+  // Shared dark studio canvas for animated failover modes
+  const cx = BASE_W / 2, cy = BASE_H / 2;
+  ctx.fillStyle = mode === 'slate' ? '#0f172a' : mode === 'cyber_grid' ? '#050814' : mode === 'glitch_tv' ? '#0b0f19' : '#090f1d';
+  ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+  if (mode === 'pulse_radar') {
+    for (let k = 0; k < 3; k++) {
+      const prog = ((t * 0.45 + k / 3) % 1);
+      const r = 60 + prog * 280;
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = k % 2 === 0 ? '#38bdf8' : '#6366f1';
+      ctx.globalAlpha = (1 - prog) * 0.7;
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ctx.restore();
     }
+    const ang = t * 1.8;
+    ctx.save();
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, 300, ang, ang + 0.55); ctx.closePath();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+    ctx.fill();
+    ctx.restore();
+  } else if (mode === 'cyber_grid') {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(99, 102, 241, 0.25)';
+    ctx.lineWidth = 1;
+    const gridOff = (tickerOffset * 2) % 64;
+    for (let x = -gridOff; x < BASE_W; x += 64) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, BASE_H); ctx.stroke();
+    }
+    for (let y = gridOff; y < BASE_H; y += 64) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(BASE_W, y); ctx.stroke();
+    }
+    const scanY = (tickerOffset * 4) % BASE_H;
+    const sg = ctx.createLinearGradient(0, scanY - 30, 0, scanY + 6);
+    sg.addColorStop(0, 'rgba(34, 211, 238, 0)');
+    sg.addColorStop(1, 'rgba(34, 211, 238, 0.45)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, scanY - 30, BASE_W, 36);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(0, BASE_H - 10, (tickerOffset * 8) % BASE_W, 10);
+    ctx.restore();
+  } else if (mode === 'wave_eq') {
+    ctx.save();
+    const count = 14;
+    const bw = 22, gap = 14;
+    const totalW = count * bw + (count - 1) * gap;
+    const sx = cx - totalW / 2;
+    const baseY = BASE_H - 140;
+    for (let i = 0; i < count; i++) {
+      const h = 24 + Math.abs(Math.sin(t * 2.8 + i * 0.7)) * 115 + Math.abs(Math.sin(t * 1.4 - i * 1.3)) * 40;
+      const col = `hsl(${220 + i * 8}, 90%, 64%)`;
+      ctx.fillStyle = col;
+      ctx.shadowColor = col; ctx.shadowBlur = 12;
+      ctx.fillRect(sx + i * (bw + gap), baseY - h, bw, h);
+    }
+    ctx.restore();
+  } else if (mode === 'glitch_tv') {
+    ctx.save();
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.5)';
+    for (let y = 0; y < BASE_H; y += 6) ctx.fillRect(0, y, BASE_W, 2);
+    for (let k = 0; k < 5; k++) {
+      const gx = ((tickerOffset * (11 + k * 7) + k * 213) % (BASE_W - 180));
+      const gy = ((tickerOffset * (5 + k * 3) + k * 149) % (BASE_H - 20));
+      ctx.fillStyle = k % 2 === 0 ? 'rgba(236, 72, 153, 0.45)' : 'rgba(34, 211, 238, 0.45)';
+      ctx.fillRect(gx, gy, 160 + (k * 35), 8 + (k % 3) * 6);
+    }
+    ctx.restore();
+  } else if (mode === 'countdown_dot') {
+    ctx.save();
+    const dots = 8;
+    for (let i = 0; i < dots; i++) {
+      const a = t * 2.2 + (i / dots) * Math.PI * 2;
+      const dx = cx + Math.cos(a) * 90;
+      const dy = cy + 95 + Math.sin(a) * 32;
+      const alpha = 0.25 + ((Math.sin(t * 3 + i) + 1) / 2) * 0.75;
+      ctx.beginPath(); ctx.arc(dx, dy, 8 + alpha * 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#38bdf8';
+      ctx.globalAlpha = alpha;
+      ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 14;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Center message text
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = mode === 'cyber_grid' ? '#e0f2fe' : '#f8fafc';
+  ctx.font = '700 46px Inter, system-ui, sans-serif';
+  const textY = (mode === 'wave_eq' || mode === 'countdown_dot') ? cy - 40 : cy + 6;
+  if (mode === 'glitch_tv') {
+    ctx.fillStyle = 'rgba(236,72,153,0.65)';
+    ctx.fillText(text, cx - 3, textY);
+    ctx.fillStyle = 'rgba(34,211,238,0.65)';
+    ctx.fillText(text, cx + 3, textY);
+    ctx.fillStyle = '#f8fafc';
+  }
+  ctx.fillText(text, cx, textY);
+  ctx.font = '500 20px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#94a3b8';
+  const sub = (mode === 'video' && !customId)
+    ? 'Upload a Failover Video / Photo below — falls back to animation until uploaded'
+    : 'FAILOVER PREVIEW — Stream stays live while reconnecting';
+  ctx.fillText(sub, cx, textY + 46);
+  ctx.restore();
+
+  if (mode === 'animated' || (mode === 'video' && !customId)) {
+    const barW = (tickerOffset * 6) % BASE_W;
+    ctx.fillStyle = '#6366f1';
+    ctx.fillRect(0, BASE_H - 12, barW, 12);
   }
 }
 requestAnimationFrame(renderStage);
@@ -3379,6 +3531,128 @@ $('previewFailoverBtn').addEventListener('click', () => {
   previewFailover = !previewFailover;
   $('previewFailoverBtn').textContent = previewFailover ? 'Exit Failover Preview' : 'Preview Failover Screen';
 });
+if ($('failoverMediaInput')) {
+  $('failoverMediaInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    if (file.size > 25 * 1024 * 1024) {
+      showToast('Note: Over 25 MB (works locally, VPS sync max is 25 MB).', 'warn');
+    }
+    try {
+      const customName = ($('failoverMediaNameInput')?.value || '').trim();
+      const entry = await saveVideoBlob(file, customName || file.name);
+      appState.slotMedia = { ...(appState.slotMedia || {}), failover: entry.id };
+      appState.failover.mode = 'video';
+      $('failoverModeSelect').value = 'video';
+      if ($('failoverMediaNameInput')) $('failoverMediaNameInput').value = '';
+      if ((file.type || '').startsWith('image/')) {
+        const img = new Image();
+        img.src = URL.createObjectURL(file);
+        slotImageCache.set(entry.id, img);
+      } else {
+        getVideoPlayer({ props: { videoId: entry.id, loop: true, muted: true } });
+      }
+      saveState();
+      await renderVideoLibrary();
+      previewFailover = true;
+      $('previewFailoverBtn').textContent = 'Exit Failover Preview';
+      showToast(`Saved "${entry.name}" to Browser IndexedDB & linked to Failover!`, 'ok');
+    } catch (err) {
+      showToast(`Upload failed: ${err.message}`, 'err');
+    }
+  });
+}
+if ($('failoverMediaSelect')) {
+  $('failoverMediaSelect').addEventListener('change', async (e) => {
+    const id = e.target.value;
+    appState.slotMedia = { ...(appState.slotMedia || {}), failover: id };
+    if (id) {
+      appState.failover.mode = 'video';
+      $('failoverModeSelect').value = 'video';
+      const blob = await getVideoBlob(id);
+      if (blob && (blob.type || '').startsWith('image/')) {
+        const img = new Image();
+        img.src = URL.createObjectURL(blob);
+        slotImageCache.set(id, img);
+      } else if (blob) {
+        getVideoPlayer({ props: { videoId: id, loop: true, muted: true } });
+      }
+    }
+    saveState();
+    const items = await listVideoEntries().catch(() => []);
+    renderMediaSlots(items);
+    showToast(id ? 'Failover media updated!' : 'Cleared linked failover media.', 'info');
+  });
+}
+if ($('useFailoverVideoBtn')) {
+  $('useFailoverVideoBtn').addEventListener('click', () => {
+    if (!(appState.slotMedia || {}).failover) return showToast('Upload or select a failover video/photo first.', 'warn');
+    appState.failover.mode = 'video';
+    $('failoverModeSelect').value = 'video';
+    previewFailover = true;
+    $('previewFailoverBtn').textContent = 'Exit Failover Preview';
+    saveState();
+    showToast('Using custom failover video/image!', 'ok');
+  });
+}
+if ($('clearFailoverMediaBtn')) {
+  $('clearFailoverMediaBtn').addEventListener('click', async () => {
+    appState.slotMedia = { ...(appState.slotMedia || {}), failover: '' };
+    if (appState.failover.mode === 'video') {
+      appState.failover.mode = 'animated';
+      $('failoverModeSelect').value = 'animated';
+    }
+    saveState();
+    const items = await listVideoEntries().catch(() => []);
+    renderMediaSlots(items);
+    showToast('Unlinked local failover media (still in Media Library).', 'info');
+  });
+}
+if ($('uploadFailoverVpsBtn')) {
+  $('uploadFailoverVpsBtn').addEventListener('click', async () => {
+    if (!appState.vps.connected) return showToast('Connect your VPS first to upload a backup failover copy.', 'warn');
+    const id = (appState.slotMedia || {}).failover || '';
+    if (!id) return showToast('Select or upload a local failover video/photo first.', 'warn');
+    try {
+      const blob = await getVideoBlob(id);
+      if (!blob) return showToast('Local media blob not found in IndexedDB.', 'err');
+      if (blob.size > 25 * 1024 * 1024) return showToast('VPS failover copy must be 25 MB or smaller.', 'warn');
+      showToast('Uploading failover clip to VPS...', 'info');
+      const base = normalizeVpsUrl(appState.vps.url);
+      const res = await fetch(`${base}/api/failover-media`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': blob.type || 'application/octet-stream',
+          Authorization: `Bearer ${appState.vps.code}`,
+        },
+        body: blob,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      vpsFailoverMedia = data.failoverMedia || null;
+      const items = await listVideoEntries().catch(() => []);
+      renderFailoverStorageStatus(items);
+      showToast('Uploaded to VPS! Ready when internet drops.', 'ok');
+    } catch (err) {
+      showToast(`VPS upload failed: ${err.message}`, 'err');
+    }
+  });
+}
+if ($('deleteFailoverVpsBtn')) {
+  $('deleteFailoverVpsBtn').addEventListener('click', async () => {
+    if (!appState.vps.connected) return showToast('Connect your VPS first.', 'warn');
+    try {
+      const data = await vpsFetch('/api/failover-media', { method: 'DELETE' });
+      vpsFailoverMedia = data.failoverMedia || null;
+      const items = await listVideoEntries().catch(() => []);
+      renderFailoverStorageStatus(items);
+      showToast('Deleted failover copy from VPS.', 'info');
+    } catch (err) {
+      showToast(`VPS delete failed: ${err.message}`, 'err');
+    }
+  });
+}
 $('clearErrorsBtn').addEventListener('click', () => { appState.logs = []; saveState(); renderLogs(); showToast('Log cleared.', 'info'); });
 $('exportErrorsBtn').addEventListener('click', () => { downloadJson(appState.logs, 'relaycast-errors-log.json'); showToast('Error log exported.', 'ok'); });
 
@@ -4648,12 +4922,17 @@ function updateVpsUi(info = null) {
     pill.classList.add('ok'); $('vpsStatusText').textContent = 'VPS Online';
     $('obsServerField').value = appState.vps.obsServer || 'rtmp://<YOUR_VPS_IP>:1935/live';
     $('obsKeyField').value = appState.vps.obsKey || '';
+    if (info && Object.prototype.hasOwnProperty.call(info, 'failoverMedia')) {
+      vpsFailoverMedia = info.failoverMedia || null;
+    }
     if (info?.system) $('vpsMetaBox').innerHTML = `<strong>Connected</strong> — <code>${escapeHtml(info.system.arch)}</code> (${info.system.cpuCount} vCPU) • ${info.system.freeMemMb} MB RAM free • Disk: ${info.system.diskFreeGb ?? '?'} GB`;
   } else {
     pill.classList.remove('ok'); $('vpsStatusText').textContent = 'Offline';
     $('obsServerField').value = 'Connect VPS first...'; $('obsKeyField').value = 'Connect VPS first...';
     $('vpsMetaBox').innerHTML = '<p class="muted">Not connected yet.</p>';
+    vpsFailoverMedia = null;
   }
+  listVideoEntries().then((items) => renderFailoverStorageStatus(items)).catch(() => renderFailoverStorageStatus([]));
   updateGoLiveButton(); updateHomeProgress(); updateLiveHud();
 }
 $('pairForm').addEventListener('submit', async (e) => {
@@ -4774,6 +5053,9 @@ async function goLive() {
       try {
         const st = await vpsFetch('/api/status');
         if (mode === 'obs') $('bitrateText').textContent = `${st.bitrateKbpsIn || 0} kbps`;
+        if (Object.prototype.hasOwnProperty.call(st, 'failoverMedia')) {
+          vpsFailoverMedia = st.failoverMedia || null;
+        }
         if (st.failover) {
           currentFailoverCount = st.failover.count || 0;
           if (st.failover.active) $('stageBadge').textContent = 'FAILOVER ACTIVE';
