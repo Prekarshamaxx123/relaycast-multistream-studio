@@ -117,17 +117,28 @@ async function buildLocalHtmlBundle(fileList) {
   };
 }
 
-function sendBundleToSandbox(frame, bundle) {
+function getChromaPayload(p) {
+  return {
+    type: 'rc-chroma',
+    enabled: !!p?.chromaEnabled,
+    color: String(p?.chromaColor || '#00ff00').toLowerCase(),
+    similarity: Number(p?.chromaSimilarity ?? 85),
+    smoothness: Math.max(1, Number(p?.chromaSmoothness ?? 24)),
+  };
+}
+
+function sendBundleToSandbox(frame, bundle, chroma = null) {
   try {
-    frame.contentWindow?.postMessage({ type: 'rc-render-local', bundle }, '*');
+    frame.contentWindow?.postMessage({ type: 'rc-render-local', bundle, chroma }, '*');
   } catch (_) {}
 }
 
 window.addEventListener('message', (ev) => {
   if (!ev.data || ev.data.type !== 'rc-sandbox-ready') return;
-  for (const entry of websiteFrameEls.values()) {
+  for (const [sid, entry] of websiteFrameEls.entries()) {
     if (entry.frame && entry.frame.contentWindow === ev.source && entry.bundle) {
-      sendBundleToSandbox(entry.frame, entry.bundle);
+      const srcObj = activeScene()?.sources.find((x) => x.id === sid);
+      sendBundleToSandbox(entry.frame, entry.bundle, srcObj ? getChromaPayload(srcObj.props) : null);
       break;
     }
   }
@@ -181,7 +192,7 @@ function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
         const entry = websiteFrameEls.get(s.id);
         if (entry && localHtmlCache.has(p.localHtmlId)) {
           entry.bundle = localHtmlCache.get(p.localHtmlId);
-          entry.frame.src = `sandbox.html?v=20261231ba&r=${Date.now()}`;
+          entry.frame.src = `sandbox.html?v=20261231bc&r=${Date.now()}`;
           showToast('Reloaded local HTML bundle!', 'info');
         }
       });
@@ -4395,7 +4406,9 @@ function renderInspector() {
             p.chromaEnabled = true;
             p.chromaColor = picked.sRGBHex.toLowerCase();
             saveState(); renderInspector();
-            showToast(`Picked ${p.chromaColor} — background removed!`, 'ok');
+            showToast(p.localHtmlId
+              ? `Picked ${p.chromaColor} — background removed!`
+              : `Picked ${p.chromaColor} — Chromium blocks chroma filters on remote cross-origin URLs. Use "Load Folder" or "Load HTML" for full BG removal!`, p.localHtmlId ? 'ok' : 'warn');
           }
           return;
         } catch (err) {
@@ -4905,7 +4918,7 @@ function renderInspector() {
       if (!entry) return;
       if (p.localHtmlId && localHtmlCache.has(p.localHtmlId)) {
         entry.bundle = localHtmlCache.get(p.localHtmlId);
-        entry.frame.src = `sandbox.html?v=20261231ba&r=${Date.now()}`;
+        entry.frame.src = `sandbox.html?v=20261231bc&r=${Date.now()}`;
         showToast('Reloaded local HTML bundle!', 'info');
       } else if (p.url && isSafeHttpUrl(p.url)) {
         entry.frame.src = p.url;
@@ -6634,92 +6647,22 @@ if (new URLSearchParams(window.location.search).get('remote') === '1') {
   openRemoteMode(true);
 }
 
-// Real-time SVG Chroma Key filter for Website URL & Widget iframes (works on cross-origin URLs without pixel readback)
-const SVG_NS = 'http://www.w3.org/2000/svg';
-let chromaSvgDefsEl = null;
-
-function getChromaSvgDefs() {
-  if (chromaSvgDefsEl && chromaSvgDefsEl.isConnected) return chromaSvgDefsEl;
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('width', '0');
-  svg.setAttribute('height', '0');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.style.cssText = 'position:fixed;left:-9999px;top:-9999px;pointer-events:none;';
-  const defs = document.createElementNS(SVG_NS, 'defs');
-  svg.appendChild(defs);
-  document.body.appendChild(svg);
-  chromaSvgDefsEl = defs;
-  return defs;
-}
-
-function buildAbsDiffTable(keyByte, samples = 65) {
-  const k = Math.max(0, Math.min(255, Number(keyByte) || 0)) / 255;
-  const vals = new Array(samples);
-  for (let i = 0; i < samples; i++) {
-    vals[i] = Math.abs(i / (samples - 1) - k).toFixed(4);
-  }
-  return vals.join(' ');
-}
-
+// Real-time Chroma Key sync for local HTML/folder sandboxed iframes.
+// Chromium ignores SVG filter:url(#...) applied from parent onto an <iframe>, so we send
+// the chroma settings into sandbox.js via postMessage where the filter runs on the real inner DOM.
 function syncIframeChromaFilter(sourceId, entry, p) {
-  const filterId = `rc-chroma-${String(sourceId).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-  if (!p.chromaEnabled) {
-    if (entry.chromaKey !== 'off') {
-      entry.frame.style.filter = '';
-      const old = document.getElementById(filterId);
-      if (old) old.remove();
-      entry.chromaKey = 'off';
-    }
-    return;
-  }
-  const color = String(p.chromaColor || '#00ff00').toLowerCase();
-  const similarity = Number(p.chromaSimilarity ?? 85);
-  const smoothness = Math.max(1, Number(p.chromaSmoothness ?? 24));
-  const key = `${color}|${similarity}|${smoothness}`;
+  entry.frame.style.filter = '';
+  if (!entry.isLocal) return;
+  const payload = getChromaPayload(p);
+  const key = `${payload.enabled ? 1 : 0}|${payload.color}|${payload.similarity}|${payload.smoothness}`;
   if (entry.chromaKey === key) return;
-
-  const rgb = parseHexRgb(color);
-  // L1 (Manhattan) distance in sRGB [0..3]; scale slider to match canvas chroma feel
-  const t = Math.max(0, similarity / 255) * 1.15;
-  const sm = Math.max(0.01, (smoothness / 255) * 1.15);
-  const slope = (1 / sm).toFixed(4);
-  const offset = (-t / sm).toFixed(4);
-
-  const defs = getChromaSvgDefs();
-  let filterEl = document.getElementById(filterId);
-  if (!filterEl) {
-    filterEl = document.createElementNS(SVG_NS, 'filter');
-    filterEl.setAttribute('id', filterId);
-    filterEl.setAttribute('color-interpolation-filters', 'sRGB');
-    filterEl.setAttribute('x', '0%');
-    filterEl.setAttribute('y', '0%');
-    filterEl.setAttribute('width', '100%');
-    filterEl.setAttribute('height', '100%');
-    defs.appendChild(filterEl);
-  }
-  filterEl.innerHTML =
-    `<feComponentTransfer in="SourceGraphic" result="diff">` +
-    `<feFuncR type="table" tableValues="${buildAbsDiffTable(rgb.r)}"/>` +
-    `<feFuncG type="table" tableValues="${buildAbsDiffTable(rgb.g)}"/>` +
-    `<feFuncB type="table" tableValues="${buildAbsDiffTable(rgb.b)}"/>` +
-    `<feFuncA type="identity"/>` +
-    `</feComponentTransfer>` +
-    `<feColorMatrix in="diff" type="matrix" values="` +
-    `0 0 0 0 0 ` +
-    `0 0 0 0 0 ` +
-    `0 0 0 0 0 ` +
-    `${slope} ${slope} ${slope} 0 ${offset}" result="alphaMask"/>` +
-    `<feComposite in="SourceGraphic" in2="alphaMask" operator="in"/>`;
-
-  entry.frame.style.filter = `url(#${filterId})`;
-  entry.chromaKey = key;
+  try {
+    entry.frame.contentWindow?.postMessage(payload, '*');
+    entry.chromaKey = key;
+  } catch (_) {}
 }
 
-function removeIframeChromaFilter(sourceId) {
-  const filterId = `rc-chroma-${String(sourceId).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-  const el = document.getElementById(filterId);
-  if (el) el.remove();
-}
+function removeIframeChromaFilter(_sourceId) {}
 
 // Synchronize live positioned <iframe> overlays for Website URL sources (only when NOT captured to canvas)
 function syncWebsiteIframes() {
@@ -6759,11 +6702,12 @@ function syncWebsiteIframes() {
         let bundle = null;
         if (hasLocal) {
           bundle = localHtmlCache.get(p.localHtmlId);
-          // Isolated sandbox.html has its own CSP so local JS/CSS/modules run while main app keeps strict script-src 'self'.
-          // Opaque null origin (NO allow-same-origin) prevents any access to stream keys, cookies, or localStorage!
-          frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+          // Trusted first-party sandbox.html hosts the overlay inside a nested <iframe sandbox="allow-scripts allow-forms" srcdoc="...">
+          // so user JS stays strictly opaque-origin (NO access to stream keys, cookies, or localStorage), while Chromium
+          // properly renders SVG chroma filters, animations, and images without blanking.
+          frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
           frame.setAttribute('referrerpolicy', 'no-referrer');
-          frame.src = 'sandbox.html?v=20261231ba';
+          frame.src = 'sandbox.html?v=20261231bc';
         } else {
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
           frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -6802,7 +6746,7 @@ function syncWebsiteIframes() {
         wrap.appendChild(moveH);
         wrap.appendChild(resizeH);
         host.appendChild(wrap);
-        entry = { wrap, frame, key: modeKey, bundle };
+        entry = { wrap, frame, key: modeKey, bundle, isLocal: hasLocal };
         websiteFrameEls.set(s.id, entry);
       }
       const wrap = entry.wrap;
