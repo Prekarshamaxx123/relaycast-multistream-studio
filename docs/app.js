@@ -6658,6 +6658,50 @@ function flushDelayQueue() {
       : `Queue: Live (${Math.round(delayMs / 1000)}s delay active)`;
   }
 }
+function hasVisibleHtmlOverlays() {
+  return (appState.scenes || []).some((sc) =>
+    (sc.sources || []).some((s) =>
+      s.visible && (s.type === 'website' || s.type === 'widget') &&
+      (s.props?.localHtmlId || (s.props?.url && isSafeHttpUrl(s.props.url)))
+    )
+  );
+}
+async function tryCaptureStageWithHtml(fps) {
+  const wrap = $('canvasWrap');
+  if (!wrap || !navigator.mediaDevices?.getDisplayMedia) return null;
+  if (typeof window.CropTarget?.fromElement !== 'function') {
+    showToast('HTML Overlay Stage Capture needs Chrome / Edge / Brave (Region Capture). Using canvas capture.', 'warn');
+    return null;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { displaySurface: 'browser', frameRate: { ideal: fps, max: fps } },
+      audio: false,
+      preferCurrentTab: true,
+      selfBrowserSurface: 'include',
+    });
+    const track = stream.getVideoTracks()[0];
+    if (!track) { stream.getTracks().forEach((t) => t.stop()); return null; }
+    if (typeof track.cropTo === 'function') {
+      const target = await window.CropTarget.fromElement(wrap);
+      await track.cropTo(target);
+    }
+    if ('contentHint' in track) { try { track.contentHint = 'detail'; } catch (_) {} }
+    track.addEventListener('ended', () => {
+      if (live.stageCaptureStream === stream) {
+        live.stageCaptureStream = null;
+        if (live.active && appState.streamMode === 'browser') {
+          showToast('Stage capture ended — fell back to canvas capture.', 'warn');
+          startRecorderOnWs(pickMimeType().mime);
+        }
+      }
+    });
+    return stream;
+  } catch (_) {
+    showToast('Stage capture skipped — falling back to canvas capture (HTML overlays won’t show).', 'warn');
+    return null;
+  }
+}
 function startRecorderOnWs(mime) {
   if (live.recorder) { try { live.recorder.stop(); } catch (_) {} live.recorder = null; }
   if (!live.delayQueue) live.delayQueue = [];
@@ -6667,7 +6711,10 @@ function startRecorderOnWs(mime) {
   const outH = appState.verticalMode ? p.width : p.height;
   const captureTarget = (appState.studioMode && programCanvas) ? programCanvas : canvas;
   captureTarget.width = outW; captureTarget.height = outH;
-  const tracks = [...captureTarget.captureStream(p.fps).getVideoTracks()];
+  const stageTrack = live.stageCaptureStream?.getVideoTracks()?.[0];
+  const tracks = (stageTrack && stageTrack.readyState === 'live')
+    ? [stageTrack]
+    : [...captureTarget.captureStream(p.fps).getVideoTracks()];
   if (tracks[0] && 'contentHint' in tracks[0] && media.screenStream) {
     try { tracks[0].contentHint = 'detail'; } catch (_) {}
   }
@@ -6756,6 +6803,13 @@ async function goLive() {
     });
     if (mode === 'browser') {
       live.profileIdx = 3; applyQualityLabel();
+      const wantStageCap = !!$('glCaptureHtmlCheck')?.checked;
+      if (wantStageCap) {
+        // Ensure we are on Studio view so #canvasWrap is visible for CropTarget
+        openView('studio');
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        live.stageCaptureStream = await tryCaptureStageWithHtml(currentProfile().fps);
+      }
       await connectBrowserIngestWs(chosen.mime);
     }
     if (appState.autoRecordOnLive && !localRec) {
@@ -6835,6 +6889,7 @@ async function stopLive() {
   if (canvas) { canvas.width = Math.round(BASE_W * PREVIEW_SCALE); canvas.height = Math.round(BASE_H * PREVIEW_SCALE); }
   live.active = false; clearInterval(live.clockTimer); clearInterval(live.statusTimer); clearDelayQueue();
   if (live.recorder) { try { live.recorder.stop(); } catch (_) {} live.recorder = null; }
+  if (live.stageCaptureStream) { try { live.stageCaptureStream.getTracks().forEach((t) => t.stop()); } catch (_) {} live.stageCaptureStream = null; }
   if (live.ws) { try { live.ws.close(); } catch (_) {} live.ws = null; }
   if (appState.vps.connected) { try { await vpsFetch('/api/stream/stop', { method: 'POST' }); } catch (_) {} }
   live.targetStatuses.clear();
@@ -6891,6 +6946,8 @@ function openGoLiveModal(initialMode = 'now') {
     $('glDateInput').value = window.RelayCastSchedule.defaultStartLocalValue(2);
   }
   syncGlThumbUi();
+  if ($('glCaptureHtmlCheck')) $('glCaptureHtmlCheck').checked = hasVisibleHtmlOverlays();
+  if ($('glCaptureHtmlWrap')) $('glCaptureHtmlWrap').classList.toggle('hidden', glMode !== 'now');
   setGlMode(initialMode);
   $('goLiveModal')?.classList.remove('hidden');
 }
