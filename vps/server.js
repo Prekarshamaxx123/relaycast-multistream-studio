@@ -504,7 +504,6 @@ function buildRtmpArgs(targetUrl, copyVideo = true) {
     '-b:a', '128k',
     '-f', 'flv',
     '-flvflags', 'no_duration_filesize',
-    '--',
     targetUrl
   );
   return args;
@@ -547,7 +546,6 @@ function startTargetRelay(t, sourceUrl) {
     '-c:a', 'copy',
     '-f', 'flv',
     '-flvflags', 'no_duration_filesize',
-    '--',
     t.url,
   ];
 
@@ -655,11 +653,11 @@ function startTargetPipeRelay(t) {
     '-c:a', 'copy',
     '-f', 'flv',
     '-flvflags', 'no_duration_filesize',
-    '--',
     t.url,
   ];
   const proc = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'pipe'] });
   t.proc = proc;
+  proc.stdin.on('error', () => {});
   proc.stderr.on('data', (buf) => {
     const line = buf.toString().trim().split('\n').pop();
     if (!line) return;
