@@ -730,7 +730,7 @@ function spawnBrowserFeeder() {
     '-c:v', 'libx264',
     '-preset', 'veryfast',
     '-profile:v', 'high',
-    '-level', '4.1',
+    '-level', '4.2',
     '-tune', 'zerolatency',
     '-b:v', `${outKbps}k`,
     '-maxrate', `${maxKbps}k`,

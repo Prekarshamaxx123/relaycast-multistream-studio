@@ -224,7 +224,13 @@ const PROFILES = [
   { id: '480p30', label: '480p30', width: 854, height: 480, fps: 30, videoBps: 1_200_000, audioBps: 96_000 },
   { id: '540p30', label: '540p30', width: 960, height: 540, fps: 30, videoBps: 2_000_000, audioBps: 96_000 },
   { id: '720p30', label: '720p30', width: 1280, height: 720, fps: 30, videoBps: 3_500_000, audioBps: 128_000 },
+  { id: '720p40', label: '720p40', width: 1280, height: 720, fps: 40, videoBps: 4_000_000, audioBps: 128_000 },
+  { id: '720p50', label: '720p50', width: 1280, height: 720, fps: 50, videoBps: 4_500_000, audioBps: 128_000 },
+  { id: '720p60', label: '720p60', width: 1280, height: 720, fps: 60, videoBps: 5_000_000, audioBps: 128_000 },
   { id: '1080p30', label: '1080p30', width: 1920, height: 1080, fps: 30, videoBps: 4_800_000, audioBps: 128_000 },
+  { id: '1080p40', label: '1080p40', width: 1920, height: 1080, fps: 40, videoBps: 5_400_000, audioBps: 128_000 },
+  { id: '1080p50', label: '1080p50', width: 1920, height: 1080, fps: 50, videoBps: 5_900_000, audioBps: 128_000 },
+  { id: '1080p60', label: '1080p60', width: 1920, height: 1080, fps: 60, videoBps: 6_400_000, audioBps: 128_000 },
 ];
 
 // Crisp inline SVG icons (zero emojis)
@@ -5831,7 +5837,7 @@ async function toggleCamera() {
   try {
     // Strictly VIDEO ONLY — Mic is controlled separately via Audio / Mic toggle!
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60, max: 60 } },
       audio: false,
     });
     media.camStream = stream;
