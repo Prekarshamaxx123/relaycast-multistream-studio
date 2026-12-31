@@ -6394,10 +6394,11 @@ function startRecorderOnWs(mime) {
   rec.start(500); live.recorder = rec;
 }
 function updateGoLiveButton() {
-  const n = appState.destinations.filter((d) => d.enabled).length;
   const btn = $('goLiveBtn');
-  btn.disabled = !appState.vps.connected || n === 0 || live.active;
-  btn.title = !appState.vps.connected ? 'Connect your VPS first' : n === 0 ? 'Add at least 1 platform' : 'Start live stream';
+  if (!btn) return;
+  const n = appState.destinations.filter((d) => d.enabled).length;
+  btn.disabled = live.active;
+  btn.title = !appState.vps.connected ? 'Open Go Live / Schedule Setup (connect VPS to go live)' : n === 0 ? 'Open Go Live / Schedule Setup (add a platform to go live)' : 'Open Go Live / Schedule Setup';
 }
 async function connectBrowserIngestWs(chosenMime) {
   const { ticket } = await vpsFetch('/api/ws-ticket', { method: 'POST' });
@@ -6532,7 +6533,162 @@ async function stopLive() {
   const ovC = $('stageOverlayCanvas'); if (ovC) { ovC.width = canvas.width; ovC.height = canvas.height; }
   renderDestinations(); updateGoLiveButton(); pushWidgetUpdate(); renderStats(); renderLogs();
 }
-$('goLiveBtn').addEventListener('click', goLive);
+// Go Live / Schedule Setup Modal (fill Title, Description, Privacy, Thumbnail & choose Now vs Schedule in 1 click!)
+let glMode = 'now';
+function syncGlThumbUi() {
+  const url = appState.meta?.thumbnail || '';
+  const img = $('glThumbImg'), hint = $('glThumbHint'), clr = $('glThumbClrBtn');
+  if (img) {
+    if (url) { img.src = url; img.classList.remove('hidden'); }
+    else { img.removeAttribute('src'); img.classList.add('hidden'); }
+  }
+  if (hint) hint.classList.toggle('hidden', !!url);
+  if (clr) clr.disabled = !url;
+}
+function setGlMode(mode) {
+  glMode = mode === 'schedule' ? 'schedule' : 'now';
+  document.querySelectorAll('[data-gl-mode]').forEach((b) => b.classList.toggle('active', b.dataset.glMode === glMode));
+  $('glScheduleFields')?.classList.toggle('hidden', glMode !== 'schedule');
+  const submit = $('glSubmitBtn');
+  if (submit) {
+    submit.textContent = glMode === 'schedule' ? 'Save Schedule' : 'Go Live Now';
+    const readyLive = appState.vps.connected && appState.destinations.some((d) => d.enabled);
+    submit.disabled = glMode === 'now' && !readyLive;
+  }
+  const st = $('glStatusHint');
+  if (st) {
+    const n = appState.destinations.filter((d) => d.enabled).length;
+    if (glMode === 'schedule') st.textContent = 'Saves title, desc, privacy & thumbnail locally.';
+    else if (!appState.vps.connected) st.textContent = 'Connect VPS first (VPS tab) to go live.';
+    else if (n === 0) st.textContent = 'Enable at least 1 platform (Platforms tab).';
+    else st.textContent = `Ready to stream to ${n} platform(s).`;
+  }
+}
+function openGoLiveModal(initialMode = 'now') {
+  if (live.active) return;
+  const m = (appState.meta ||= {});
+  if ($('glTitleInput')) $('glTitleInput').value = m.title || '';
+  if ($('glDescInput')) $('glDescInput').value = m.description || '';
+  if ($('glPrivacyInput')) $('glPrivacyInput').value = m.privacy || 'public';
+  if ($('glCategoryInput')) $('glCategoryInput').value = m.category || '';
+  if ($('glTagsInput')) $('glTagsInput').value = m.tags || '';
+  if ($('glSceneSelect')) {
+    $('glSceneSelect').innerHTML = appState.scenes.map((sc) => `<option value="${escapeHtml(sc.id)}">${escapeHtml(sc.name)}</option>`).join('');
+    $('glSceneSelect').value = appState.activeSceneId;
+  }
+  if ($('glDateInput') && !$('glDateInput').value && window.RelayCastSchedule) {
+    $('glDateInput').value = window.RelayCastSchedule.defaultStartLocalValue(2);
+  }
+  syncGlThumbUi();
+  setGlMode(initialMode);
+  $('goLiveModal')?.classList.remove('hidden');
+}
+function closeGoLiveModal() {
+  $('goLiveModal')?.classList.add('hidden');
+}
+function syncMetaFromModal() {
+  const m = (appState.meta ||= {});
+  if ($('glTitleInput')) m.title = $('glTitleInput').value;
+  if ($('glDescInput')) m.description = $('glDescInput').value;
+  if ($('glPrivacyInput')) m.privacy = $('glPrivacyInput').value;
+  if ($('glCategoryInput')) m.category = $('glCategoryInput').value;
+  if ($('glTagsInput')) m.tags = $('glTagsInput').value;
+  if ($('metaTitleInput')) $('metaTitleInput').value = m.title || '';
+  if ($('metaDescInput')) $('metaDescInput').value = m.description || '';
+  if ($('metaPrivacyInput')) $('metaPrivacyInput').value = m.privacy || 'public';
+  if ($('metaCategoryInput')) $('metaCategoryInput').value = m.category || '';
+  if ($('metaTagsInput')) $('metaTagsInput').value = m.tags || '';
+  saveState();
+}
+function encodeModalThumb(srcEl) {
+  const off = document.createElement('canvas'); off.width = 1280; off.height = 720;
+  const octx = off.getContext('2d');
+  octx.fillStyle = '#090d16'; octx.fillRect(0, 0, 1280, 720);
+  const sw = srcEl.naturalWidth || srcEl.videoWidth || srcEl.width || 1280;
+  const sh = srcEl.naturalHeight || srcEl.videoHeight || srcEl.height || 720;
+  const sr = sw / sh, tr = 1280 / 720;
+  let dx = 0, dy = 0, dw = 1280, dh = 720;
+  if (sr > tr) { dw = 720 * sr; dx = (1280 - dw) / 2; } else { dh = 1280 / sr; dy = (720 - dh) / 2; }
+  octx.drawImage(srcEl, dx, dy, dw, dh);
+  let url = off.toDataURL('image/jpeg', 0.86);
+  if (url.length > 1_800_000) url = off.toDataURL('image/jpeg', 0.68);
+  return url;
+}
+$('goLiveBtn').addEventListener('click', () => openGoLiveModal('now'));
+$('glCloseBtn')?.addEventListener('click', closeGoLiveModal);
+$('glCancelBtn')?.addEventListener('click', closeGoLiveModal);
+$('goLiveModal')?.addEventListener('click', (e) => { if (e.target.id === 'goLiveModal') closeGoLiveModal(); });
+document.querySelectorAll('[data-gl-mode]').forEach((b) => b.addEventListener('click', () => setGlMode(b.dataset.glMode)));
+$('glThumbCapBtn')?.addEventListener('click', () => {
+  try {
+    appState.meta.thumbnail = encodeModalThumb(canvas);
+    saveState(); syncGlThumbUi();
+    if ($('thumbPreviewImg')) { $('thumbPreviewImg').src = appState.meta.thumbnail; $('thumbPreviewImg').classList.remove('hidden'); }
+    $('thumbEmptyHint')?.classList.add('hidden');
+    showToast('Captured thumbnail (1280×720)!', 'ok');
+  } catch (err) { showToast(`Could not capture: ${err.message}`, 'warn'); }
+});
+$('glThumbInput')?.addEventListener('change', (e) => {
+  const f = e.target.files?.[0]; e.target.value = '';
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    const im = new Image();
+    im.onload = () => {
+      appState.meta.thumbnail = encodeModalThumb(im);
+      saveState(); syncGlThumbUi();
+      if ($('thumbPreviewImg')) { $('thumbPreviewImg').src = appState.meta.thumbnail; $('thumbPreviewImg').classList.remove('hidden'); }
+      $('thumbEmptyHint')?.classList.add('hidden');
+      showToast('Thumbnail uploaded!', 'ok');
+    };
+    im.src = String(r.result);
+  };
+  r.readAsDataURL(f);
+});
+$('glThumbClrBtn')?.addEventListener('click', () => {
+  delete appState.meta.thumbnail;
+  saveState(); syncGlThumbUi();
+});
+$('glCopyBtn')?.addEventListener('click', () => {
+  syncMetaFromModal();
+  const m = appState.meta;
+  copyToClipboard(`Title: ${m.title || ''}\nDescription: ${m.description || ''}\nPrivacy: ${m.privacy || 'public'}\nCategory: ${m.category || ''}\nTags: ${m.tags || ''}`, 'Stream info');
+});
+$('glSubmitBtn')?.addEventListener('click', () => {
+  syncMetaFromModal();
+  if (glMode === 'schedule') {
+    const title = (appState.meta.title || '').trim();
+    const dtVal = $('glDateInput')?.value;
+    if (!title) return showToast('Enter a Stream Title first.', 'warn');
+    if (!dtVal) return showToast('Pick a Date & Time.', 'warn');
+    const startAt = new Date(dtVal).getTime();
+    if (!Number.isFinite(startAt)) return showToast('Invalid Date & Time.', 'err');
+    if (!Array.isArray(appState.schedules)) appState.schedules = [];
+    appState.schedules.push({
+      id: uid('sch'),
+      title,
+      description: (appState.meta.description || '').trim(),
+      privacy: appState.meta.privacy || 'public',
+      category: (appState.meta.category || '').trim(),
+      tags: (appState.meta.tags || '').trim(),
+      thumbnail: appState.meta.thumbnail || '',
+      startAt,
+      sceneId: $('glSceneSelect')?.value || appState.activeSceneId,
+      action: $('glActionSelect')?.value || 'notify',
+      warned5: false,
+      triggered: false,
+    });
+    saveState();
+    closeGoLiveModal();
+    // Refresh Pro -> Prep list if mounted
+    document.querySelector('[data-cat="pro"]')?.click();
+    document.querySelector('[data-pro-sub="prep"]')?.click();
+    showToast(`Scheduled "${title}"!`, 'ok');
+    return;
+  }
+  closeGoLiveModal();
+  goLive();
+});
 $('stopLiveBtn').addEventListener('click', stopLive);
 
 function refreshAllUi() {
