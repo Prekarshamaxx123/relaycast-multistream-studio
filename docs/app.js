@@ -242,13 +242,17 @@ function openMediaDb() {
   });
   return mediaDbPromise;
 }
-async function saveVideoBlob(file) {
+async function saveVideoBlob(file, customName = '') {
   const db = await openMediaDb();
+  const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name || '');
+  const isImg = !isGif && (file.type || '').startsWith('image/');
+  const kind = isGif ? 'gif' : isImg ? 'photo' : 'video';
   const entry = {
-    id: uid('vid'),
-    name: file.name || 'Video Clip',
+    id: uid(kind === 'video' ? 'vid' : 'img'),
+    name: (customName || file.name || 'Media Item').trim().slice(0, 48),
+    kind,
     size: file.size || 0,
-    type: file.type || 'video/mp4',
+    type: file.type || (kind === 'video' ? 'video/mp4' : 'image/png'),
     addedAt: Date.now(),
     blob: file,
   };
@@ -327,6 +331,23 @@ function getVideoPlayer(source) {
   return null;
 }
 
+async function renameMediaEntry(id, newName) {
+  const db = await openMediaDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(MEDIA_STORE, 'readwrite');
+    const store = tx.objectStore(MEDIA_STORE);
+    const req = store.get(id);
+    req.onsuccess = () => {
+      const rec = req.result;
+      if (!rec) return resolve();
+      rec.name = String(newName).trim().slice(0, 48) || rec.name;
+      store.put(rec);
+    };
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 async function renderVideoLibrary() {
   const box = $('videoLibraryList');
   if (!box) return;
@@ -334,62 +355,91 @@ async function renderVideoLibrary() {
   try {
     const items = await listVideoEntries();
     if (!items.length) {
-      box.innerHTML = '<div class="muted tiny">No local videos uploaded yet.</div>';
+      box.innerHTML = '<div class="muted tiny">No local videos, photos, or GIFs uploaded yet.</div>';
       return;
     }
     for (const v of items) {
-      const mb = (v.size / (1024 * 1024)).toFixed(1);
+      const kind = v.kind || ((v.type || '').startsWith('image/gif') ? 'gif' : (v.type || '').startsWith('image/') ? 'photo' : 'video');
+      const mb = v.size >= 1024 * 1024 ? `${(v.size / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(v.size / 1024))}KB`;
+      const icon = kind === 'video' ? ICONS.video : ICONS.image;
       const el = document.createElement('div');
       el.className = 'dock-item';
       el.innerHTML = `
-        <div class="dock-item-main">
-          ${ICONS.video}
-          <span class="dock-item-title" title="${escapeHtml(v.name)}">${escapeHtml(v.name)} (${mb}MB)</span>
+        <div class="dock-item-main" style="min-width:0;">
+          ${icon}
+          <span class="dock-item-title" title="${escapeHtml(v.name)}">${escapeHtml(v.name)}</span>
+          <span class="status-tag">${kind.toUpperCase()}</span>
         </div>
         <div class="dock-item-actions">
-          <button class="btn btn-xs btn-primary" data-add-vid="${v.id}" data-vid-name="${escapeHtml(v.name)}">Add</button>
+          <span class="muted tiny" style="margin-right:2px;">${mb}</span>
+          <button class="icon-btn" title="Rename" data-ren-vid="${v.id}">${ICONS.edit}</button>
+          <button class="btn btn-xs btn-primary" data-add-vid="${v.id}" data-vid-kind="${kind}" data-vid-name="${escapeHtml(v.name)}">Add</button>
           <button class="icon-btn" title="Delete" data-del-vid="${v.id}">${ICONS.trash}</button>
         </div>
       `;
       box.appendChild(el);
     }
-    box.querySelectorAll('[data-add-vid]').forEach((b) => b.addEventListener('click', () => {
-      const s = createSourceByType('video', {
-        name: b.dataset.vidName.slice(0, 28),
-        props: { videoId: b.dataset.addVid, loop: true, muted: true, fit: 'cover' },
-      });
-      activeScene().sources.push(s);
-      selectedSourceId = s.id;
-      saveState(); renderSources(); renderInspector(); openCategory('sources');
-      showToast('Video added to active scene!', 'ok');
+    box.querySelectorAll('[data-ren-vid]').forEach((b) => b.addEventListener('click', () => {
+      const titleEl = b.closest('.dock-item')?.querySelector('.dock-item-title');
+      if (!titleEl) return;
+      const input = document.createElement('input');
+      input.type = 'text'; input.value = titleEl.textContent;
+      input.style.cssText = 'width:110px;padding:2px 6px;font-size:0.76rem;';
+      titleEl.replaceWith(input);
+      input.focus(); input.select();
+      const finish = async () => {
+        if (input.value.trim()) await renameMediaEntry(b.dataset.renVid, input.value.trim());
+        renderVideoLibrary();
+      };
+      input.addEventListener('blur', finish);
+      input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') input.blur(); if (ev.key === 'Escape') renderVideoLibrary(); });
+    }));
+    box.querySelectorAll('[data-add-vid]').forEach((b) => b.addEventListener('click', async () => {
+      const kind = b.dataset.vidKind;
+      if (kind === 'video') {
+        const s = createSourceByType('video', {
+          name: b.dataset.vidName.slice(0, 28),
+          props: { videoId: b.dataset.addVid, loop: true, muted: true, fit: 'cover' },
+        });
+        activeScene().sources.push(s);
+        selectedSourceId = s.id;
+        saveState(); renderSources(); renderInspector(); openCategory('sources');
+        showToast(`Added video "${s.name}" to scene!`, 'ok');
+      } else {
+        const blob = await getVideoBlob(b.dataset.addVid);
+        if (!blob) return showToast('Media file not found.', 'err');
+        const url = URL.createObjectURL(blob);
+        const s = createSourceByType('image', {
+          name: `${b.dataset.vidName.slice(0, 24)} (${kind.toUpperCase()})`,
+          x: 60, y: 60, w: 320, h: 240,
+          props: { src: url, mediaId: b.dataset.addVid, kind },
+        });
+        activeScene().sources.push(s);
+        selectedSourceId = s.id;
+        saveState(); renderSources(); renderInspector(); openCategory('sources');
+        showToast(`Added ${kind.toUpperCase()} "${b.dataset.vidName}" to scene!`, 'ok');
+      }
     }));
     box.querySelectorAll('[data-del-vid]').forEach((b) => b.addEventListener('click', async () => {
       await deleteVideoEntry(b.dataset.delVid);
       renderVideoLibrary();
-      showToast('Local video deleted.', 'info');
+      showToast('Local media deleted.', 'info');
     }));
   } catch (err) {
     box.innerHTML = `<div class="muted tiny">Storage error: ${escapeHtml(err.message)}</div>`;
   }
 }
 
-async function handleVideoUpload(file) {
+async function handleVideoUpload(file, customName = '') {
   if (!file) return;
   try {
-    const entry = await saveVideoBlob(file);
+    const entry = await saveVideoBlob(file, customName);
     await renderVideoLibrary();
-    const s = createSourceByType('video', {
-      name: entry.name.slice(0, 28),
-      props: { videoId: entry.id, loop: true, muted: true, fit: 'cover' },
-    });
-    activeScene().sources.push(s);
-    selectedSourceId = s.id;
-    saveState(); renderSources(); renderInspector();
-    showToast(`Uploaded "${entry.name}" & added to scene!`, 'ok');
-    logEvent('info', 'Video', `Saved local video "${entry.name}" (${(entry.size / 1048576).toFixed(1)} MB)`);
+    showToast(`Saved ${entry.kind.toUpperCase()} "${entry.name}" to Local Media! Click Add to place it.`, 'ok');
+    logEvent('info', 'Media', `Saved local ${entry.kind} "${entry.name}" (${(entry.size / 1048576).toFixed(2)} MB)`);
   } catch (err) {
-    logEvent('error', 'Video', `Upload failed: ${err.message}`);
-    showToast(`Video upload failed: ${err.message}`, 'err');
+    logEvent('error', 'Media', `Upload failed: ${err.message}`);
+    showToast(`Upload failed: ${err.message}`, 'err');
   }
 }
 
@@ -1368,7 +1418,15 @@ $('quickVideoInput').addEventListener('change', (e) => {
 });
 $('libraryVideoInput').addEventListener('change', (e) => {
   const f = e.target.files[0]; e.target.value = '';
-  handleVideoUpload(f);
+  const name = ($('libraryMediaName')?.value || '').trim();
+  handleVideoUpload(f, name);
+  if ($('libraryMediaName')) $('libraryMediaName').value = '';
+});
+$('libraryImageInput').addEventListener('change', (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  const name = ($('libraryMediaName')?.value || '').trim();
+  handleVideoUpload(f, name);
+  if ($('libraryMediaName')) $('libraryMediaName').value = '';
 });
 
 $('toggleWidgetPreviewBtn').addEventListener('click', () => {
@@ -1884,17 +1942,11 @@ $('studioWidgetForm').addEventListener('submit', (e) => {
     enabled: true,
   };
   appState.plugins.push(entry);
-  const s = createSourceByType('widget', {
-    name: entry.name, w: entry.w, h: entry.h,
-    props: { url: entry.url, css: '', accent: entry.accent },
-  });
-  activeScene().sources.push(s);
-  selectedSourceId = s.id;
   saveState();
   $('studioWidgetForm').reset();
   $('stWidgetW').value = '480'; $('stWidgetH').value = '270'; $('stWidgetColor').value = '#6366f1';
-  renderPlugins(); renderSources(); renderInspector();
-  showToast(`Saved & added "${entry.name}"!`, 'ok');
+  renderPlugins();
+  showToast(`Saved "${entry.name}" to library! Click Add to place it in a scene.`, 'ok');
 });
 $('pluginSearchInput').addEventListener('input', renderPlugins);
 $('pluginCancelEditBtn').addEventListener('click', () => {
