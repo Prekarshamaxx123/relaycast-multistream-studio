@@ -507,31 +507,141 @@
       const accent = micMuted ? '#ef4444' : (micOn ? (p.borderColor || '#22c55e') : '#64748b');
       const level = helpers.getDisplayVoiceLevel ? helpers.getDisplayVoiceLevel() : 0;
       const shape = p.shape || 'rounded';
-      const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+      const iconStyle = p.micIcon || 'classic';
+      const compactShape = shape === 'circle' || shape === 'diamond' || shape === 'hexagon' || shape === 'octagon';
+      const showLbl = p.showLabel !== false && !compactShape;
+      const cx = s.x + s.w / 2;
+      const cy = s.y + s.h / 2;
+      const my = cy - (showLbl ? 8 : 0);
+
+      // Draw card background clipped to exact selected shape
       ctx.save();
-      ctx.fillStyle = 'rgba(10, 14, 26, 0.88)';
-      rrect(ctx, s.x, s.y, s.w, s.h, shape === 'rect' ? 0 : shape === 'circle' ? Math.min(s.w, s.h) / 2 : 14);
-      ctx.fill();
-      ctx.strokeStyle = accent; ctx.lineWidth = Math.max(1.5, Number(p.borderWidth) || 2); ctx.stroke();
+      if (helpers.applyShapeClip) {
+        helpers.applyShapeClip(ctx, s.x, s.y, s.w, s.h, shape);
+      } else {
+        const rad = shape === 'rect' ? 0 : shape === 'pill' ? Math.min(s.w, s.h) * 0.48 : 14;
+        rrect(ctx, s.x, s.y, s.w, s.h, rad);
+        ctx.clip();
+      }
+      ctx.fillStyle = 'rgba(10, 14, 26, 0.90)';
+      ctx.fillRect(s.x, s.y, s.w, s.h);
+      ctx.restore();
+
+      // Stroke exact selected shape outline
+      if (Number(p.borderWidth ?? 2) > 0) {
+        ctx.save();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = Math.max(1.5, Number(p.borderWidth ?? 2));
+        if (helpers.strokeShapeOutline) {
+          helpers.strokeShapeOutline(ctx, s.x, s.y, s.w, s.h, shape);
+        } else {
+          rrect(ctx, s.x, s.y, s.w, s.h, shape === 'rect' ? 0 : 14);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // Draw real voice wave around/inside mic badge when speaking
       if (p.waveStyle && p.waveStyle !== 'off' && helpers.drawVoiceWaveBorder) {
         helpers.drawVoiceWaveBorder(s.x, s.y, s.w, s.h, accent, level, p.waveStyle, shape, true, Math.max(16, Math.min(s.w, s.h) * 0.28), p.waveOffset ?? 0, p.waveSensitivity ?? 1.8);
       }
-      // Crisp vector mic icon inside center circle
-      const r = Math.max(16, Math.min(s.w, s.h) * 0.25);
-      ctx.beginPath(); ctx.arc(cx, cy - (p.showLabel !== false ? 8 : 0), r, 0, Math.PI * 2);
-      ctx.fillStyle = accent; ctx.globalAlpha = micOn && !micMuted ? 0.95 : 0.35; ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
-      const my = cy - (p.showLabel !== false ? 8 : 0);
-      ctx.beginPath(); ctx.roundRect(cx - 4.5, my - 9, 9, 13, 4.5); ctx.stroke();
-      ctx.beginPath(); ctx.arc(cx, my - 1, 7.5, 0, Math.PI); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(cx, my + 6.5); ctx.lineTo(cx, my + 10); ctx.stroke();
-      if (micMuted) {
-        ctx.strokeStyle = '#fca5a5'; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.moveTo(cx - 9, my - 9); ctx.lineTo(cx + 9, my + 9); ctx.stroke();
+
+      // Center icon circle badge
+      const r = Math.max(14, Math.min(s.w, s.h) * (compactShape ? 0.30 : 0.25));
+      ctx.save();
+      if (p.showIconBg !== false) {
+        ctx.beginPath(); ctx.arc(cx, my, r, 0, Math.PI * 2);
+        ctx.fillStyle = accent;
+        ctx.globalAlpha = micOn && !micMuted ? 0.95 : 0.35;
+        ctx.fill();
+        ctx.globalAlpha = 1;
       }
-      if (p.showLabel !== false) {
+
+      // Selectable Mic Icon renderer (10 crisp vector icons + custom image upload)
+      const k = r / 22;
+      ctx.strokeStyle = '#ffffff';
+      ctx.fillStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1.8, 2.2 * k);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (iconStyle === 'image' && p.micIconSrc && helpers.getImage) {
+        const img = helpers.getImage(p.micIconSrc);
+        if (img && img.complete && img.naturalWidth > 0) {
+          ctx.save();
+          ctx.beginPath(); ctx.arc(cx, my, r * 0.88, 0, Math.PI * 2); ctx.clip();
+          ctx.drawImage(img, cx - r * 0.88, my - r * 0.88, r * 1.76, r * 1.76);
+          ctx.restore();
+        } else {
+          ctx.font = `700 ${Math.round(r * 0.62)}px Inter, system-ui, sans-serif`;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('IMG', cx, my + 1);
+        }
+      } else if (iconStyle === 'custom') {
+        const txt = String(p.micIconText || 'MIC').trim().slice(0, 3).toUpperCase();
+        ctx.font = `800 ${Math.round(r * 0.68)}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(txt, cx, my + 1);
+      } else if (iconStyle === 'condenser') {
+        ctx.beginPath(); ctx.roundRect(cx - 5.5 * k, my - 10 * k, 11 * k, 14 * k, 5.5 * k); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx - 4 * k, my - 5 * k); ctx.lineTo(cx + 4 * k, my - 5 * k); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx - 4 * k, my - 1.5 * k); ctx.lineTo(cx + 4 * k, my - 1.5 * k); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx - 8.5 * k, my - 2 * k); ctx.lineTo(cx - 8.5 * k, my + 3 * k); ctx.arc(cx, my + 3 * k, 8.5 * k, Math.PI, 0, true); ctx.lineTo(cx + 8.5 * k, my - 2 * k); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx, my + 11.5 * k); ctx.lineTo(cx, my + 14.5 * k); ctx.moveTo(cx - 5 * k, my + 14.5 * k); ctx.lineTo(cx + 5 * k, my + 14.5 * k); ctx.stroke();
+      } else if (iconStyle === 'podcast') {
+        ctx.beginPath(); ctx.arc(cx - 1 * k, my - 4 * k, 6.5 * k, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(10,14,26,0.55)'; ctx.lineWidth = Math.max(1.2, 1.4 * k);
+        ctx.beginPath(); ctx.moveTo(cx - 6 * k, my - 4 * k); ctx.lineTo(cx + 4 * k, my - 4 * k); ctx.stroke();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(1.8, 2.2 * k);
+        ctx.beginPath(); ctx.moveTo(cx - 1 * k, my + 2.5 * k); ctx.lineTo(cx - 1 * k, my + 11 * k); ctx.lineTo(cx + 8 * k, my + 11 * k); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx - 6 * k, my + 11 * k); ctx.lineTo(cx - 1 * k, my + 11 * k); ctx.stroke();
+      } else if (iconStyle === 'headset') {
+        ctx.beginPath(); ctx.arc(cx, my + 1 * k, 9 * k, Math.PI, 0, false); ctx.stroke();
+        ctx.beginPath(); ctx.roundRect(cx - 11.5 * k, my + 1 * k, 4.5 * k, 8 * k, 2 * k); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(cx + 7 * k, my + 1 * k, 4.5 * k, 8 * k, 2 * k); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(cx + 8 * k, my + 8.5 * k); ctx.quadraticCurveTo(cx + 6 * k, my + 12.5 * k, cx + 1 * k, my + 12 * k); ctx.stroke();
+      } else if (iconStyle === 'wave') {
+        const amp = micOn && !micMuted ? Math.min(1, 0.25 + level * 2.2) : 0.35;
+        const bars = [0.42, 0.78, 1.0, 0.72, 0.45];
+        for (let i = 0; i < bars.length; i++) {
+          const bh = Math.max(4 * k, 18 * k * bars[i] * (0.5 + amp * 0.65));
+          const bx = cx + (i - 2) * 5 * k;
+          ctx.beginPath(); ctx.moveTo(bx, my - bh / 2); ctx.lineTo(bx, my + bh / 2);
+          ctx.lineWidth = Math.max(2, 2.8 * k); ctx.stroke();
+        }
+      } else if (iconStyle === 'speaker') {
+        ctx.beginPath();
+        ctx.moveTo(cx - 9 * k, my - 4 * k); ctx.lineTo(cx - 4 * k, my - 4 * k);
+        ctx.lineTo(cx + 2 * k, my - 9 * k); ctx.lineTo(cx + 2 * k, my + 9 * k);
+        ctx.lineTo(cx - 4 * k, my + 4 * k); ctx.lineTo(cx - 9 * k, my + 4 * k); ctx.closePath();
+        ctx.fill();
+        ctx.beginPath(); ctx.arc(cx + 2.5 * k, my, 5 * k, -0.8, 0.8); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx + 2.5 * k, my, 9 * k, -0.8, 0.8); ctx.stroke();
+      } else if (iconStyle === 'radio') {
+        ctx.beginPath(); ctx.arc(cx, my - 1 * k, 2.6 * k, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cx, my - 1 * k, 6.5 * k, -0.9, 0.9); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, my - 1 * k, 6.5 * k, Math.PI - 0.9, Math.PI + 0.9); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, my - 1 * k, 10.5 * k, -0.9, 0.9); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, my - 1 * k, 10.5 * k, Math.PI - 0.9, Math.PI + 0.9); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx, my + 2 * k); ctx.lineTo(cx, my + 12 * k); ctx.stroke();
+      } else if (iconStyle === 'music') {
+        ctx.beginPath(); ctx.moveTo(cx - 2 * k, my + 6 * k); ctx.lineTo(cx - 2 * k, my - 9 * k); ctx.lineTo(cx + 8 * k, my - 11 * k); ctx.lineTo(cx + 8 * k, my + 3 * k); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(cx - 5 * k, my + 6.5 * k, 4 * k, 3 * k, -0.25, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(cx + 5 * k, my + 3.5 * k, 4 * k, 3 * k, -0.25, 0, Math.PI * 2); ctx.fill();
+      } else {
+        // classic studio mic
+        ctx.beginPath(); ctx.roundRect(cx - 4.5 * k, my - 9.5 * k, 9 * k, 13.5 * k, 4.5 * k); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, my - 1 * k, 7.5 * k, 0, Math.PI); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx, my + 6.5 * k); ctx.lineTo(cx, my + 10.5 * k); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx - 4 * k, my + 10.5 * k); ctx.lineTo(cx + 4 * k, my + 10.5 * k); ctx.stroke();
+      }
+
+      if (micMuted) {
+        ctx.strokeStyle = '#fca5a5'; ctx.lineWidth = Math.max(2.2, 2.8 * k);
+        ctx.beginPath(); ctx.moveTo(cx - 10 * k, my - 10 * k); ctx.lineTo(cx + 10 * k, my + 10 * k); ctx.stroke();
+      }
+
+      if (showLbl) {
         ctx.fillStyle = micMuted ? '#fca5a5' : (micOn ? '#f8fafc' : '#94a3b8');
         ctx.font = '700 11px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';

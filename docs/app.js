@@ -549,37 +549,74 @@ function drawRoundedRectPath(c, x, y, w, h, r) {
   c.closePath();
 }
 
-function applyShapeClip(c, x, y, w, h, shape = 'rect') {
+function traceFrameShapePath(c, x, y, w, h, shape = 'rect') {
+  const cx = x + w / 2, cy = y + h / 2;
+  const hw = w / 2, hh = h / 2;
+  const m = Math.min(w, h);
+  c.beginPath();
   if (shape === 'circle') {
-    const r = Math.min(w, h) / 2;
-    c.beginPath();
-    c.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
-    c.closePath();
-    c.clip();
-  } else if (shape === 'rounded') {
-    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.14);
-    c.clip();
+    c.arc(cx, cy, m / 2, 0, Math.PI * 2);
+  } else if (shape === 'oval') {
+    c.ellipse(cx, cy, Math.max(1, hw), Math.max(1, hh), 0, 0, Math.PI * 2);
   } else if (shape === 'pill') {
-    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.42);
-    c.clip();
+    drawRoundedRectPath(c, x, y, w, h, m * 0.48);
+    return;
+  } else if (shape === 'rounded') {
+    drawRoundedRectPath(c, x, y, w, h, m * 0.14);
+    return;
+  } else if (shape === 'squircle') {
+    const k = m * 0.32;
+    c.moveTo(x + k, y);
+    c.lineTo(x + w - k, y);
+    c.bezierCurveTo(x + w, y, x + w, y, x + w, y + k);
+    c.lineTo(x + w, y + h - k);
+    c.bezierCurveTo(x + w, y + h, x + w, y + h, x + w - k, y + h);
+    c.lineTo(x + k, y + h);
+    c.bezierCurveTo(x, y + h, x, y + h, x, y + h - k);
+    c.lineTo(x, y + k);
+    c.bezierCurveTo(x, y, x, y, x + k, y);
+  } else if (shape === 'hexagon') {
+    const inset = Math.min(w * 0.24, hh * 0.6);
+    c.moveTo(x + inset, y);
+    c.lineTo(x + w - inset, y);
+    c.lineTo(x + w, cy);
+    c.lineTo(x + w - inset, y + h);
+    c.lineTo(x + inset, y + h);
+    c.lineTo(x, cy);
+  } else if (shape === 'octagon') {
+    const cut = m * 0.22;
+    c.moveTo(x + cut, y);
+    c.lineTo(x + w - cut, y);
+    c.lineTo(x + w, y + cut);
+    c.lineTo(x + w, y + h - cut);
+    c.lineTo(x + w - cut, y + h);
+    c.lineTo(x + cut, y + h);
+    c.lineTo(x, y + h - cut);
+    c.lineTo(x, y + cut);
+  } else if (shape === 'diamond') {
+    c.moveTo(cx, y);
+    c.lineTo(x + w, cy);
+    c.lineTo(cx, y + h);
+    c.lineTo(x, cy);
+  } else {
+    c.rect(x, y, w, h);
   }
+  c.closePath();
+}
+
+function applyShapeClip(c, x, y, w, h, shape = 'rect') {
+  if (shape === 'rect') return;
+  traceFrameShapePath(c, x, y, w, h, shape);
+  c.clip();
 }
 
 function strokeShapeOutline(c, x, y, w, h, shape = 'rect') {
-  if (shape === 'circle') {
-    const r = Math.min(w, h) / 2;
-    c.beginPath();
-    c.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
-    c.stroke();
-  } else if (shape === 'rounded') {
-    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.14);
-    c.stroke();
-  } else if (shape === 'pill') {
-    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.42);
-    c.stroke();
-  } else {
+  if (shape === 'rect') {
     c.strokeRect(x, y, w, h);
+    return;
   }
+  traceFrameShapePath(c, x, y, w, h, shape);
+  c.stroke();
 }
 
 function rgbToHex(r, g, b) {
@@ -908,7 +945,7 @@ function drawAvatarFallback(s, p, level) {
   ctx.lineWidth = isSpeaking ? 3.5 : 2;
   ctx.stroke();
 
-  if (shape !== 'circle') {
+  if (shape !== 'circle' && shape !== 'diamond' && shape !== 'hexagon') {
     ctx.fillStyle = isSpeaking ? accent : '#94a3b8';
     ctx.font = '500 12px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
@@ -2858,6 +2895,9 @@ function renderSource(s, isExportFrame) {
       sampleSpectrumBins,
       getDisplayVoiceLevel,
       drawVoiceWaveBorder,
+      applyShapeClip,
+      strokeShapeOutline,
+      getImage,
       micActive: hasActiveMic(),
       micMuted: !!appState.audio?.micMuted,
       baseW: BASE_W,
@@ -4175,7 +4215,17 @@ function renderInspector() {
     ['ui-monospace, Menlo, monospace', 'Monospace'],
     ['Impact, Haettenschweiler, sans-serif', 'Impact Bold'],
   ];
-  const shapeOptions = [['rect', 'Rectangle'], ['rounded', 'Rounded'], ['circle', 'Circle'], ['pill', 'Soft Pill']];
+  const shapeOptions = [
+    ['rect', 'Rectangle'],
+    ['rounded', 'Rounded'],
+    ['pill', 'Soft Pill'],
+    ['circle', 'Circle'],
+    ['oval', 'Oval / Ellipse'],
+    ['squircle', 'Squircle'],
+    ['hexagon', 'Hexagon'],
+    ['octagon', 'Octagon (Cut Corners)'],
+    ['diamond', 'Diamond'],
+  ];
   const sepOptions = [['•', 'Dot (•)'], ['|', 'Bar (|)'], ['—', 'Dash (—)'], ['★', 'Star (★)']];
 
   if (s.type === 'lowerthird') {
@@ -4315,6 +4365,17 @@ function renderInspector() {
     camNote.textContent = 'Video only — use the separate Microphone source for audio & voice waves.';
     dyn.appendChild(camNote);
     addSelect('Frame Shape', p.shape || 'rounded', shapeOptions, (v) => { p.shape = v; });
+    const camSqBtn = document.createElement('button');
+    camSqBtn.type = 'button'; camSqBtn.className = 'btn btn-xs btn-ghost full'; camSqBtn.style.marginBottom = '6px';
+    camSqBtn.textContent = 'Make Square (1:1 for Circle / Hex)';
+    camSqBtn.addEventListener('click', () => {
+      const sz = Math.round(Math.min(s.w, s.h));
+      s.x = Math.round(s.x + (s.w - sz) / 2);
+      s.y = Math.round(s.y + (s.h - sz) / 2);
+      s.w = sz; s.h = sz;
+      saveState(); renderInspector();
+    });
+    dyn.appendChild(camSqBtn);
     addColor('Accent / Wave Color', p.borderColor || '#6366f1', (v) => { p.borderColor = v; });
     addSlider('Border Width', Number(p.borderWidth) || 0, 0, 20, 1, 'px', (v) => { p.borderWidth = v; });
     addSelect('Voice Wave (Speaks Only)', p.waveStyle || 'spin_neon', [
@@ -4709,11 +4770,57 @@ function renderInspector() {
     addSlider('Mic Volume %', Number(appState.audio.micVol ?? 100), 0, 150, 1, '%', (v) => { appState.audio.micVol = v; applyAudioUi(); });
     addCheck('Remove BG Noise & Hum', appState.audio.noiseClean !== false, (v) => { appState.audio.noiseClean = v; if ($('noiseCleanToggle')) $('noiseCleanToggle').checked = v; applyVoiceFilterParams(); });
 
-    addSection('On-Canvas Mic Visual & Wave');
+    addSection('On-Canvas Mic Visual & Icon');
     addCheck('Show Visual Badge on Canvas', p.showVisual !== false, (v) => { p.showVisual = v; });
     addCheck('Show Status Label', p.showLabel !== false, (v) => { p.showLabel = v; });
+    addCheck('Show Icon Circle BG', p.showIconBg !== false, (v) => { p.showIconBg = v; });
+    addSelect('Mic Icon Style', p.micIcon || 'classic', [
+      ['classic', 'Classic Studio Mic'],
+      ['condenser', 'Condenser Broadcast Mic'],
+      ['podcast', 'Podcast Boom Mic'],
+      ['headset', 'Gaming Headset'],
+      ['wave', 'Live Voice Waveform'],
+      ['speaker', 'Speaker / Audio Pulse'],
+      ['radio', 'Broadcast Radio Tower'],
+      ['music', 'Music Note'],
+      ['custom', 'Custom Short Text'],
+      ['image', 'Uploaded Image / Logo'],
+    ], (v) => { p.micIcon = v; saveState(); renderInspector(); });
+    if (p.micIcon === 'custom') {
+      addField('Icon Short Text (1-3 chars)', `<input type="text" maxlength="3" value="${escapeHtml(p.micIconText || 'MIC')}" />`).addEventListener('input', (e) => { p.micIconText = e.target.value; saveState(); });
+    }
+    if (p.micIcon === 'image') {
+      const micUpLbl = document.createElement('label');
+      micUpLbl.className = 'btn btn-xs btn-primary file-btn full';
+      micUpLbl.style.marginBottom = '6px';
+      micUpLbl.innerHTML = 'Upload Custom Mic Icon<input type="file" accept="image/*" hidden />';
+      micUpLbl.querySelector('input').addEventListener('change', (e) => {
+        const f = e.target.files?.[0]; e.target.value = '';
+        if (!f) return;
+        if (f.size > 1_000_000) return showToast('Icon image must be under 1 MB.', 'warn');
+        const r = new FileReader();
+        r.onload = () => {
+          p.micIconSrc = String(r.result);
+          saveState(); renderInspector();
+          showToast('Custom mic icon uploaded!', 'ok');
+        };
+        r.readAsDataURL(f);
+      });
+      dyn.appendChild(micUpLbl);
+    }
     addField('Custom Label', `<input type="text" maxlength="16" value="${escapeHtml(p.avatarText || 'MIC LIVE')}" />`).addEventListener('input', (e) => { p.avatarText = e.target.value; saveState(); });
     addSelect('Frame Shape', p.shape || 'rounded', shapeOptions, (v) => { p.shape = v; });
+    const micSqBtn = document.createElement('button');
+    micSqBtn.type = 'button'; micSqBtn.className = 'btn btn-xs btn-ghost full'; micSqBtn.style.marginBottom = '6px';
+    micSqBtn.textContent = 'Make Square (1:1 for Circle / Hex)';
+    micSqBtn.addEventListener('click', () => {
+      const sz = Math.round(Math.min(s.w, s.h));
+      s.x = Math.round(s.x + (s.w - sz) / 2);
+      s.y = Math.round(s.y + (s.h - sz) / 2);
+      s.w = sz; s.h = sz;
+      saveState(); renderInspector();
+    });
+    dyn.appendChild(micSqBtn);
     addColor('Active / Wave Color', p.borderColor || '#22c55e', (v) => { p.borderColor = v; });
     addSlider('Border Width', Number(p.borderWidth ?? 2), 0, 16, 1, 'px', (v) => { p.borderWidth = v; });
     addSelect('Voice Wave (Speaks Only)', p.waveStyle || 'radial_eq', [
@@ -6410,7 +6517,11 @@ function syncWebsiteIframes() {
       wrap.style.height = `${(s.h / BASE_H) * 100}%`;
       wrap.style.opacity = String(Math.max(0, Math.min(1, (s.opacity ?? 100) / 100)));
       wrap.style.transform = s.rotation ? `rotate(${s.rotation}deg)` : '';
-      wrap.style.borderRadius = p.shape === 'circle' ? '50%' : p.shape === 'pill' ? '999px' : p.shape === 'rect' ? '0' : '12px';
+      wrap.style.borderRadius = p.shape === 'circle' || p.shape === 'oval' ? '50%' : p.shape === 'pill' ? '999px' : p.shape === 'squircle' ? '28%' : p.shape === 'rect' ? '0' : '12px';
+      wrap.style.clipPath = p.shape === 'hexagon' ? 'polygon(24% 0%, 76% 0%, 100% 50%, 76% 100%, 24% 100%, 0% 50%)'
+        : p.shape === 'diamond' ? 'polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)'
+        : p.shape === 'octagon' ? 'polygon(22% 0%, 78% 0%, 100% 22%, 100% 78%, 78% 100%, 22% 100%, 0% 78%, 0% 22%)'
+        : '';
       wrap.style.border = Number(p.borderWidth) > 0 ? `${Math.max(1, Math.round(Number(p.borderWidth) * 0.6))}px solid ${p.borderColor || p.accent || '#38bdf8'}` : 'none';
       wrap.style.mixBlendMode = p.blendBg === 'screen' ? 'screen' : p.blendBg === 'multiply' ? 'multiply' : 'normal';
       wrap.classList.toggle('interactive', !!p.interactive);
