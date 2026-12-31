@@ -155,6 +155,8 @@
     if (guestVideoEl) { guestVideoEl.srcObject = null; }
   }
   function getGuestVideo() { return (guestVideoEl && guestVideoEl.srcObject && guestVideoEl.readyState >= 2) ? guestVideoEl : null; }
+  function setGuestMuted(m) { if (guestVideoEl) guestVideoEl.muted = !!m; }
+  function isGuestMuted() { return guestVideoEl ? !!guestVideoEl.muted : false; }
 
   // ===== 4. DEFAULT HOTKEYS =====
   const DEFAULT_HOTKEYS = {
@@ -180,6 +182,8 @@
     applyGuestAnswer,
     closeGuest,
     getGuestVideo,
+    setGuestMuted,
+    isGuestMuted,
     DEFAULT_HOTKEYS,
   };
 })(window);

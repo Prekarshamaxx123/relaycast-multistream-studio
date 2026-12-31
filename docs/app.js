@@ -6203,29 +6203,84 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     showToast(`Will switch to "${sc.name}" in ${sec}s`, 'ok');
   });
 
-  // 12. P2P Guest / Co-Host WebRTC
+  // 12. P2P Guest / Co-Host WebRTC (Smooth 2-step Invite Link flow)
+  let currentGuestOfferCode = '';
+  let currentGuestInviteUrl = '';
+  const setGuestPill = (mode, txt) => {
+    const p = $('pillGuest');
+    if (!p) return;
+    p.textContent = txt;
+    p.className = `pro-pill ${mode || ''}`.trim();
+  };
   $('guestCreateOfferBtn')?.addEventListener('click', async () => {
     if (!window.RelayCastPro) return;
+    const btn = $('guestCreateOfferBtn');
     try {
-      showToast('Generating WebRTC Offer...', 'info');
+      btn.textContent = 'Creating invite...';
+      btn.disabled = true;
       const code = await window.RelayCastPro.createGuestOffer($('mediaSink'));
+      currentGuestOfferCode = code;
+      currentGuestInviteUrl = `${new URL('guest.html', window.location.href)}#offer=${encodeURIComponent(code)}`;
       if ($('guestOfferBox')) $('guestOfferBox').value = code;
-      copyToClipboard(code, 'Guest Offer code');
-    } catch (err) { showToast(`Offer error: ${err.message}`, 'err'); }
+      if ($('guestPreviewLink')) $('guestPreviewLink').href = currentGuestInviteUrl;
+      $('guestInviteActions')?.classList.remove('hidden');
+      setGuestPill('wait', 'WAIT');
+      btn.textContent = 'Regenerate Invite Link';
+      copyToClipboard(currentGuestInviteUrl, 'Co-Host Invite Link');
+    } catch (err) {
+      btn.textContent = 'Create & Copy Invite Link';
+      showToast(`Invite error: ${err.message}`, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $('guestCopyLinkBtn')?.addEventListener('click', () => {
+    if (currentGuestInviteUrl) copyToClipboard(currentGuestInviteUrl, 'Co-Host Invite Link');
+  });
+  $('guestCopyCodeBtn')?.addEventListener('click', () => {
+    if (currentGuestOfferCode) copyToClipboard(currentGuestOfferCode, 'Raw Offer Code');
+  });
+  $('guestPasteBtn')?.addEventListener('click', async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (txt && $('guestAnswerBox')) { $('guestAnswerBox').value = txt.trim(); showToast('Reply code pasted!', 'ok'); }
+    } catch (_) { showToast('Paste manually with Ctrl+V.', 'info'); }
   });
   $('guestConnectBtn')?.addEventListener('click', async () => {
     const ans = ($('guestAnswerBox')?.value || '').trim();
-    if (!ans) return showToast('Paste the guest Answer code first.', 'warn');
+    if (!ans) return showToast('Paste the co-host Reply Code first.', 'warn');
     try {
       await window.RelayCastPro.applyGuestAnswer(ans);
-      showToast('Guest P2P connection initialized!', 'ok');
+      $('guestLiveBar')?.classList.remove('hidden');
+      setGuestPill('on', 'LIVE');
+      showToast('Co-Host connected!', 'ok');
     } catch (err) { showToast(`Connect error: ${err.message}`, 'err'); }
+  });
+  $('guestMuteBtn')?.addEventListener('click', () => {
+    const next = !window.RelayCastPro?.isGuestMuted?.();
+    window.RelayCastPro?.setGuestMuted?.(next);
+    if ($('guestMuteBtn')) $('guestMuteBtn').textContent = next ? 'Unmute' : 'Mute';
+    showToast(next ? 'Co-Host muted.' : 'Co-Host unmuted.', 'info');
+  });
+  $('guestAddSrcBtn')?.addEventListener('click', () => {
+    const sc = activeScene();
+    if (!sc) return;
+    const s = createSourceByType('guest');
+    sc.sources.push(s);
+    selectedSourceId = s.id;
+    saveState(); renderSources(); renderInspector();
+    showToast('Added Co-Host frame to scene!', 'ok');
   });
   $('guestCloseBtn')?.addEventListener('click', () => {
     window.RelayCastPro?.closeGuest();
+    currentGuestOfferCode = ''; currentGuestInviteUrl = '';
     if ($('guestOfferBox')) $('guestOfferBox').value = '';
     if ($('guestAnswerBox')) $('guestAnswerBox').value = '';
-    showToast('Guest disconnected.', 'info');
+    $('guestInviteActions')?.classList.add('hidden');
+    $('guestLiveBar')?.classList.add('hidden');
+    if ($('guestCreateOfferBtn')) $('guestCreateOfferBtn').textContent = 'Create & Copy Invite Link';
+    setGuestPill('', 'IDLE');
+    showToast('Co-Host disconnected.', 'info');
   });
 
   // 13. Pre-Stream Metadata & Readiness Checklist

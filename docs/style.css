@@ -1193,3 +1193,58 @@ input:focus, select:focus { border-color: var(--accent); }
   resize: vertical;
 }
 .pro-checklist { display: flex; flex-direction: column; gap: 2px; font-size: 0.7rem; color: var(--muted); }
+
+/* Smooth Co-Host P2P Invite Card */
+.cohost-step {
+  background: rgba(7, 11, 20, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 10px;
+  padding: 9px;
+  transition: border-color .2s, background .2s;
+}
+.cohost-step:hover { border-color: rgba(99, 102, 241, 0.42); }
+.cohost-step-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+  font-size: 0.75rem;
+  color: var(--text);
+}
+.cohost-num {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: rgba(99, 102, 241, 0.25);
+  color: #c7d2fe;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+.cohost-link-row {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+  animation: rcSlideFade .22s ease;
+}
+.cohost-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.72rem;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.9);
+  color: var(--text);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+.cohost-connected-bar {
+  display: flex;
+  gap: 4px;
+  padding-top: 2px;
+  animation: rcSlideFade .22s ease;
+}
+.pro-pill.wait { background: rgba(245, 158, 11, 0.2); color: #fbbf24; animation: rcPulse 1.4s infinite; }
+@keyframes rcSlideFade { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes rcPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
