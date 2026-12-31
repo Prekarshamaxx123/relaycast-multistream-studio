@@ -879,6 +879,12 @@ input:focus, select:focus { border-color: var(--accent); }
   color: #fde68a;
 }
 
+#localRecBtn.recording {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(239, 68, 68, 0.7);
+  color: #fecaca;
+}
+
 .log-item {
   display: flex;
   align-items: flex-start;

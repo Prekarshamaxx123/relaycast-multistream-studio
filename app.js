@@ -36,6 +36,7 @@ const ICONS = {
   video: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>',
   title: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="10" x2="18" y2="10"/><line x1="6" y1="14" x2="13" y2="14"/></svg>',
   ticker: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="8" width="20" height="8" rx="2"/><polyline points="10 10 12 12 10 14"/><line x1="14" y1="12" x2="18" y2="12"/></svg>',
+  countdown: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>',
   text: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>',
   lowerthird: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><line x1="6" y1="15" x2="18" y2="15"/></svg>',
   color: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/></svg>',
@@ -1148,6 +1149,17 @@ function renderSource(s, isExportFrame) {
     ctx.rotate((s.rotation * Math.PI) / 180);
     ctx.translate(-cx, -cy);
   }
+  if (p.flipH) {
+    ctx.translate(cx, cy);
+    ctx.scale(-1, 1);
+    ctx.translate(-cx, -cy);
+  }
+  const fl = [];
+  if (p.brightness != null && Number(p.brightness) !== 100) fl.push(`brightness(${Number(p.brightness)}%)`);
+  if (p.contrast != null && Number(p.contrast) !== 100) fl.push(`contrast(${Number(p.contrast)}%)`);
+  if (p.saturate != null && Number(p.saturate) !== 100) fl.push(`saturate(${Number(p.saturate)}%)`);
+  if (p.blur != null && Number(p.blur) > 0) fl.push(`blur(${Number(p.blur)}px)`);
+  if (fl.length) ctx.filter = fl.join(' ');
 
   if (s.type === 'color') {
     ctx.fillStyle = p.color || '#0f172a';
@@ -1242,6 +1254,23 @@ function renderSource(s, isExportFrame) {
       ctx.font = `500 ${subSize}px Inter, system-ui, sans-serif`;
       ctx.fillText(p.subtitle, s.x + 22, s.y + s.h * 0.72, s.w - 34);
     }
+    ctx.textBaseline = 'alphabetic';
+  } else if (s.type === 'countdown') {
+    const bg = p.bgColor || 'rgba(11, 14, 20, 0.86)';
+    if (bg !== 'transparent') { ctx.fillStyle = bg; ctx.fillRect(s.x, s.y, s.w, s.h); }
+    const remSec = p.running && p.targetTime
+      ? Math.max(0, Math.ceil((p.targetTime - Date.now()) / 1000))
+      : Math.max(0, Number(p.remainingSec ?? (Number(p.minutes) || 5) * 60));
+    const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+    const ss = String(remSec % 60).padStart(2, '0');
+    const display = remSec === 0 ? (p.endText || 'LIVE NOW!') : `${p.prefix || ''}${mm}:${ss}`;
+    const fontSize = Number(p.fontSize) || 54;
+    ctx.fillStyle = p.color || '#f8fafc';
+    ctx.font = `700 ${fontSize}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(display, cx, cy, s.w - 20);
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
   } else if (s.type === 'ticker') {
     const bg = p.bgColor || 'rgba(11, 14, 20, 0.92)';
@@ -1763,6 +1792,7 @@ function createSourceByType(type, overrides = {}) {
   if (type === 'video') return { ...base, name: 'Video Clip', x: 0, y: 0, w: 1280, h: 720, props: { videoId: '', loop: true, muted: true, fit: 'cover' }, ...overrides };
   if (type === 'title') return { ...base, name: 'Title Banner', x: 32, y: 550, w: 540, h: 86, props: { title: 'Live Title', subtitle: '@yourchannel', titleSize: 30, subSize: 17, color: '#f8fafc', subColor: '#a5b4fc', bgColor: 'rgba(11,14,20,0.85)', accent }, ...overrides };
   if (type === 'ticker') return { ...base, name: 'Ticker Bar', x: 0, y: 672, w: 1280, h: 48, props: { text: 'Breaking news or live announcement goes here', fontSize: 20, speed: 1.8, color: '#f1f5f9', bgColor: 'rgba(11,14,20,0.92)' }, ...overrides };
+  if (type === 'countdown') return { ...base, name: 'Countdown Timer', x: 380, y: 270, w: 520, h: 120, props: { minutes: 5, remainingSec: 300, running: false, targetTime: 0, prefix: 'Starting in ', endText: 'LIVE NOW!', fontSize: 52, color: '#f8fafc', bgColor: hexToRgba(accent, 0.24) }, ...overrides };
   if (type === 'text') return { ...base, name: 'Text Label', x: 340, y: 280, w: 600, h: 100, props: { text: 'New Text', fontSize: 44, color: '#ffffff', bgColor: hexToRgba(accent, 0.2), bold: true }, ...overrides };
   if (type === 'image') return { ...base, name: 'Image', x: 32, y: 32, w: 180, h: 180, props: { src: '' }, ...overrides };
   if (type === 'lowerthird') return { ...base, name: 'Lower-Third', x: 0, y: 580, w: 1280, h: 140, props: { title: 'Live Now', subtitle: '@yourchannel', ticker: 'Thanks for watching!', accent }, ...overrides };
@@ -2001,11 +2031,76 @@ $('propDupBtn').addEventListener('click', () => {
   showToast(`Duplicated "${s.name}"`, 'ok');
 });
 
-// Studio keyboard shortcuts (Arrow nudge, Shift+Arrow 10px, L lock, V hide, Delete, Escape)
+// Local PC Recording (.webm) + Instant PNG Snapshot
+let localRec = null;
+let localRecChunks = [];
+$('localRecBtn').addEventListener('click', () => {
+  if (localRec) {
+    try { localRec.stop(); } catch (_) {}
+    localRec = null;
+    $('localRecBtn').classList.remove('recording');
+    $('localRecBtn').textContent = 'Rec';
+    return;
+  }
+  try {
+    const captureTarget = (appState.studioMode && programCanvas) ? programCanvas : canvas;
+    const tracks = [...captureTarget.captureStream(30).getVideoTracks()];
+    if (media.audioDest?.stream.getAudioTracks().length) {
+      media.audioDest.stream.getAudioTracks().forEach((t) => tracks.push(t));
+    }
+    const mime = pickMimeType().mime;
+    localRecChunks = [];
+    const rec = new MediaRecorder(new MediaStream(tracks), mime ? { mimeType: mime } : {});
+    rec.ondataavailable = (ev) => { if (ev.data?.size) localRecChunks.push(ev.data); };
+    rec.onstop = () => {
+      const blob = new Blob(localRecChunks, { type: mime || 'video/webm' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `relaycast-recording-${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      showToast('Recording saved to your computer!', 'ok');
+    };
+    rec.start(1000);
+    localRec = rec;
+    $('localRecBtn').classList.add('recording');
+    $('localRecBtn').textContent = 'Stop Rec';
+    showToast('Local recording started!', 'ok');
+  } catch (err) {
+    logEvent('error', 'Recording', err.message);
+    showToast(`Recording error: ${err.message}`, 'err');
+  }
+});
+
+$('snapshotBtn').addEventListener('click', () => {
+  try {
+    const target = (appState.studioMode && programCanvas) ? programCanvas : canvas;
+    const a = document.createElement('a');
+    a.href = target.toDataURL('image/png');
+    a.download = `relaycast-snapshot-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.png`;
+    a.click();
+    showToast('Snapshot PNG saved!', 'ok');
+  } catch (err) {
+    showToast(`Snapshot failed: ${err.message}`, 'err');
+  }
+});
+
+// Studio keyboard shortcuts (1-9 Scene switch, Arrow nudge, Shift+Arrow 10px, L lock, V hide, Delete, Escape)
 document.addEventListener('keydown', (ev) => {
   if (!$('tab-studio').classList.contains('active')) return;
   const tag = (ev.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  if (/^[1-9]$/.test(ev.key)) {
+    const idx = parseInt(ev.key, 10) - 1;
+    const sc = appState.scenes[idx];
+    if (sc) {
+      appState.activeSceneId = sc.id;
+      selectedSourceId = null;
+      saveState(); renderScenes(); renderSources(); renderInspector(); pushWidgetUpdate();
+      showToast(`Scene ${idx + 1}: ${sc.name}`, 'info');
+    }
+    return;
+  }
   const s = selectedSource();
   if (!s) return;
   const step = ev.shiftKey ? 10 : 1;
@@ -2109,6 +2204,36 @@ function renderInspector() {
     addField('Title Color', `<input type="color" value="${escapeHtml(p.color || '#f8fafc')}" />`).addEventListener('input', (e) => { p.color = e.target.value; saveState(); });
     addField('Accent Color', `<input type="color" value="${escapeHtml(p.accent || '#6366f1')}" />`).addEventListener('input', (e) => { p.accent = e.target.value; saveState(); });
     addField('Background (CSS)', `<input type="text" value="${escapeHtml(p.bgColor || 'rgba(11,14,20,0.85)')}" />`).addEventListener('input', (e) => { p.bgColor = e.target.value; saveState(); });
+  } else if (s.type === 'countdown') {
+    const ctrl = document.createElement('div');
+    ctrl.className = 'row-gap wrap mt-sm';
+    ctrl.innerHTML = `<button class="btn btn-xs btn-primary" id="cdStartBtn">${p.running ? 'Pause' : 'Start'}</button><button class="btn btn-xs btn-ghost" id="cdResetBtn">Reset</button>`;
+    dyn.appendChild(ctrl);
+    ctrl.querySelector('#cdStartBtn').addEventListener('click', (e) => {
+      if (p.running) {
+        p.remainingSec = Math.max(0, Math.ceil(((p.targetTime || Date.now()) - Date.now()) / 1000));
+        p.running = false; p.targetTime = 0;
+        e.target.textContent = 'Start';
+      } else {
+        const rem = Math.max(1, Number(p.remainingSec ?? (Number(p.minutes) || 5) * 60));
+        p.targetTime = Date.now() + rem * 1000;
+        p.running = true;
+        e.target.textContent = 'Pause';
+      }
+      saveState();
+    });
+    ctrl.querySelector('#cdResetBtn').addEventListener('click', () => {
+      p.running = false; p.targetTime = 0;
+      p.remainingSec = Math.max(1, Number(p.minutes) || 5) * 60;
+      const sb = ctrl.querySelector('#cdStartBtn'); if (sb) sb.textContent = 'Start';
+      saveState();
+    });
+    addField('Minutes', `<input type="number" min="1" max="120" value="${Number(p.minutes) || 5}" />`).addEventListener('input', (e) => { p.minutes = Number(e.target.value) || 5; if (!p.running) p.remainingSec = p.minutes * 60; saveState(); });
+    addField('Prefix Text', `<input type="text" value="${escapeHtml(p.prefix || '')}" />`).addEventListener('input', (e) => { p.prefix = e.target.value; saveState(); });
+    addField('End Message', `<input type="text" value="${escapeHtml(p.endText || 'LIVE NOW!')}" />`).addEventListener('input', (e) => { p.endText = e.target.value; saveState(); });
+    addField('Font Size', `<input type="number" min="16" max="140" value="${Number(p.fontSize) || 52}" />`).addEventListener('input', (e) => { p.fontSize = Number(e.target.value); saveState(); });
+    addField('Text Color', `<input type="color" value="${escapeHtml(p.color || '#f8fafc')}" />`).addEventListener('input', (e) => { p.color = e.target.value; saveState(); });
+    addField('Background (CSS)', `<input type="text" value="${escapeHtml(p.bgColor || 'rgba(11,14,20,0.86)')}" />`).addEventListener('input', (e) => { p.bgColor = e.target.value; saveState(); });
   } else if (s.type === 'ticker') {
     addField('Ticker Text', `<input type="text" value="${escapeHtml(p.text || '')}" />`).addEventListener('input', (e) => { p.text = e.target.value; saveState(); });
     addField('Font Size', `<input type="number" min="12" max="72" value="${Number(p.fontSize) || 20}" />`).addEventListener('input', (e) => { p.fontSize = Number(e.target.value); saveState(); });
@@ -2242,6 +2367,36 @@ function renderInspector() {
     addField('Title Color', `<input type="color" value="${escapeHtml(p.color || '#f8fafc')}" />`).addEventListener('input', (e) => { p.color = e.target.value; saveState(); });
     addField('Accent Color', `<input type="color" value="${escapeHtml(p.accent || '#6366f1')}" />`).addEventListener('input', (e) => { p.accent = e.target.value; saveState(); });
     addField('Background (CSS)', `<input type="text" value="${escapeHtml(p.bgColor || 'rgba(11,14,20,0.85)')}" />`).addEventListener('input', (e) => { p.bgColor = e.target.value; saveState(); });
+  } else if (s.type === 'countdown') {
+    const ctrl = document.createElement('div');
+    ctrl.className = 'row-gap wrap mt-sm';
+    ctrl.innerHTML = `<button class="btn btn-xs btn-primary" id="cdStartBtn">${p.running ? 'Pause' : 'Start'}</button><button class="btn btn-xs btn-ghost" id="cdResetBtn">Reset</button>`;
+    dyn.appendChild(ctrl);
+    ctrl.querySelector('#cdStartBtn').addEventListener('click', (e) => {
+      if (p.running) {
+        p.remainingSec = Math.max(0, Math.ceil(((p.targetTime || Date.now()) - Date.now()) / 1000));
+        p.running = false; p.targetTime = 0;
+        e.target.textContent = 'Start';
+      } else {
+        const rem = Math.max(1, Number(p.remainingSec ?? (Number(p.minutes) || 5) * 60));
+        p.targetTime = Date.now() + rem * 1000;
+        p.running = true;
+        e.target.textContent = 'Pause';
+      }
+      saveState();
+    });
+    ctrl.querySelector('#cdResetBtn').addEventListener('click', () => {
+      p.running = false; p.targetTime = 0;
+      p.remainingSec = Math.max(1, Number(p.minutes) || 5) * 60;
+      const sb = ctrl.querySelector('#cdStartBtn'); if (sb) sb.textContent = 'Start';
+      saveState();
+    });
+    addField('Minutes', `<input type="number" min="1" max="120" value="${Number(p.minutes) || 5}" />`).addEventListener('input', (e) => { p.minutes = Number(e.target.value) || 5; if (!p.running) p.remainingSec = p.minutes * 60; saveState(); });
+    addField('Prefix Text', `<input type="text" value="${escapeHtml(p.prefix || '')}" />`).addEventListener('input', (e) => { p.prefix = e.target.value; saveState(); });
+    addField('End Message', `<input type="text" value="${escapeHtml(p.endText || 'LIVE NOW!')}" />`).addEventListener('input', (e) => { p.endText = e.target.value; saveState(); });
+    addField('Font Size', `<input type="number" min="16" max="140" value="${Number(p.fontSize) || 52}" />`).addEventListener('input', (e) => { p.fontSize = Number(e.target.value); saveState(); });
+    addField('Text Color', `<input type="color" value="${escapeHtml(p.color || '#f8fafc')}" />`).addEventListener('input', (e) => { p.color = e.target.value; saveState(); });
+    addField('Background (CSS)', `<input type="text" value="${escapeHtml(p.bgColor || 'rgba(11,14,20,0.86)')}" />`).addEventListener('input', (e) => { p.bgColor = e.target.value; saveState(); });
   } else if (s.type === 'ticker') {
     addField('Ticker Text', `<input type="text" value="${escapeHtml(p.text || '')}" />`).addEventListener('input', (e) => { p.text = e.target.value; saveState(); });
     addField('Font Size', `<input type="number" min="12" max="72" value="${Number(p.fontSize) || 20}" />`).addEventListener('input', (e) => { p.fontSize = Number(e.target.value); saveState(); });
@@ -2290,6 +2445,21 @@ function renderInspector() {
     });
     addField('Frame / Accent Color', `<input type="color" value="${escapeHtml(p.accent || '#6366f1')}" />`).addEventListener('input', (e) => { p.accent = e.target.value; saveState(); });
     addField('Custom CSS', `<input type="text" value="${escapeHtml(p.css || '')}" />`).addEventListener('input', (e) => { p.css = e.target.value; saveState(); });
+  }
+
+  if (['camera', 'screen', 'video', 'image'].includes(s.type)) {
+    const flDiv = document.createElement('div');
+    flDiv.className = 'divider';
+    dyn.appendChild(flDiv);
+    const flipRow = document.createElement('label');
+    flipRow.className = 'checkbox-row';
+    flipRow.innerHTML = `<input type="checkbox" ${p.flipH ? 'checked' : ''} /><span>Mirror / Flip Horizontal</span>`;
+    flipRow.querySelector('input').addEventListener('change', (e) => { p.flipH = e.target.checked; saveState(); });
+    dyn.appendChild(flipRow);
+    addField('Brightness (%)', `<input type="number" min="20" max="250" step="5" value="${Number(p.brightness ?? 100)}" />`).addEventListener('input', (e) => { p.brightness = Number(e.target.value); saveState(); });
+    addField('Contrast (%)', `<input type="number" min="20" max="250" step="5" value="${Number(p.contrast ?? 100)}" />`).addEventListener('input', (e) => { p.contrast = Number(e.target.value); saveState(); });
+    addField('Saturation (%)', `<input type="number" min="0" max="300" step="5" value="${Number(p.saturate ?? 100)}" />`).addEventListener('input', (e) => { p.saturate = Number(e.target.value); saveState(); });
+    addField('Blur (px)', `<input type="number" min="0" max="30" step="1" value="${Number(p.blur ?? 0)}" />`).addEventListener('input', (e) => { p.blur = Number(e.target.value); saveState(); });
   }
 }
 
