@@ -3477,7 +3477,9 @@ canvas.addEventListener('pointerdown', (ev) => {
     return;
   }
   if (live.active || appState.layoutLocked || previewFailover) {
-    if (appState.layoutLocked) showToast('Layout is locked. Click "Layout Locked" to unlock.', 'warn');
+    if (appState.layoutLocked) showToast('Layout is locked. Click "Lock" to unlock.', 'warn');
+    else if (previewFailover) showToast('Exit Failover Preview to move or resize sources.', 'warn');
+    else if (live.active) showToast('Stop stream to drag/resize on preview, or edit X/Y/W/H in the Edit panel.', 'info');
     return;
   }
   const pt = canvasCoords(ev);
@@ -3487,6 +3489,7 @@ canvas.addEventListener('pointerdown', (ev) => {
   if (cur && cur.visible && !cur.locked && pt.x >= cur.x + cur.w - 18 && pt.x <= cur.x + cur.w + 8 && pt.y >= cur.y + cur.h - 18 && pt.y <= cur.y + cur.h + 8) {
     dragState = { mode: 'resize', sourceId: cur.id, startX: pt.x, startY: pt.y, origX: cur.x, origY: cur.y, origW: cur.w, origH: cur.h };
     canvas.classList.add('dragging');
+    $('canvasWrap')?.classList.add('dragging-source');
     canvas.setPointerCapture(ev.pointerId);
     return;
   }
@@ -3497,6 +3500,7 @@ canvas.addEventListener('pointerdown', (ev) => {
       selectedSourceId = s.id;
       dragState = { mode: 'move', sourceId: s.id, startX: pt.x, startY: pt.y, origX: s.x, origY: s.y, origW: s.w, origH: s.h };
       canvas.classList.add('dragging');
+      $('canvasWrap')?.classList.add('dragging-source');
       canvas.setPointerCapture(ev.pointerId);
       renderSources();
       renderInspector();
@@ -3570,14 +3574,19 @@ canvas.addEventListener('pointermove', (ev) => {
   }
   syncInspectorCoords(s);
 });
-canvas.addEventListener('pointerup', () => {
-  if (drawingNow) { drawingNow = false; return; }
+function endCanvasDrag() {
+  if (drawingNow) { drawingNow = false; }
   if (!dragState) return;
   dragState = null;
   snapGuideX = false; snapGuideY = false;
   canvas.classList.remove('dragging');
+  $('canvasWrap')?.classList.remove('dragging-source');
   saveState();
-});
+}
+canvas.addEventListener('pointerup', endCanvasDrag);
+canvas.addEventListener('pointercancel', endCanvasDrag);
+canvas.addEventListener('lostpointercapture', endCanvasDrag);
+window.addEventListener('blur', endCanvasDrag);
 
 // Scenes List (Right Rail)
 function renderScenes() {
@@ -6693,11 +6702,43 @@ function syncWebsiteIframes() {
           frame.src = p.url;
         }
         wrap.appendChild(frame);
+        const moveH = document.createElement('div');
+        moveH.className = 'website-drag-handle';
+        moveH.textContent = 'Move';
+        moveH.title = 'Drag to move website/widget';
+        moveH.addEventListener('pointerdown', (ev) => {
+          if (live.active || appState.layoutLocked || previewFailover || s.locked) return;
+          ev.preventDefault(); ev.stopPropagation();
+          const pt = canvasCoords(ev);
+          selectedSourceId = s.id;
+          dragState = { mode: 'move', sourceId: s.id, startX: pt.x, startY: pt.y, origX: s.x, origY: s.y, origW: s.w, origH: s.h };
+          canvas.classList.add('dragging');
+          $('canvasWrap')?.classList.add('dragging-source');
+          try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
+          renderSources(); renderInspector();
+        });
+        const resizeH = document.createElement('div');
+        resizeH.className = 'website-resize-handle';
+        resizeH.title = 'Drag to resize website/widget';
+        resizeH.addEventListener('pointerdown', (ev) => {
+          if (live.active || appState.layoutLocked || previewFailover || s.locked) return;
+          ev.preventDefault(); ev.stopPropagation();
+          const pt = canvasCoords(ev);
+          selectedSourceId = s.id;
+          dragState = { mode: 'resize', sourceId: s.id, startX: pt.x, startY: pt.y, origX: s.x, origY: s.y, origW: s.w, origH: s.h };
+          canvas.classList.add('dragging');
+          $('canvasWrap')?.classList.add('dragging-source');
+          try { canvas.setPointerCapture(ev.pointerId); } catch (_) {}
+          renderSources(); renderInspector();
+        });
+        wrap.appendChild(moveH);
+        wrap.appendChild(resizeH);
         host.appendChild(wrap);
         entry = { wrap, frame, key: modeKey, bundle };
         websiteFrameEls.set(s.id, entry);
       }
       const wrap = entry.wrap;
+      wrap.classList.toggle('selected-src', selectedSourceId === s.id && !live.active && !appState.layoutLocked && !previewFailover && !s.locked);
       const zoom = Math.max(0.25, Math.min(3, (Number(p.zoom) || 100) / 100));
       wrap.style.left = `${(s.x / BASE_W) * 100}%`;
       wrap.style.top = `${(s.y / BASE_H) * 100}%`;
