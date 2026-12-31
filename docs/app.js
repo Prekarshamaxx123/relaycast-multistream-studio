@@ -3480,7 +3480,7 @@ canvas.addEventListener('pointerdown', (ev) => {
         showToast(`Picked ${result} — background removed!`, 'ok');
       }
     } else if (result?.error === 'IFRAME') {
-      showToast('Click "Capture Tab (True Green Screen)" first to pick color from a Website URL.', 'warn');
+      showToast('Use the Key Color picker below or BG Blend Mode for Website URLs.', 'warn');
     } else {
       showToast('Could not sample pixel (CORS-protected image URL). Upload the file locally instead.', 'warn');
     }
@@ -3554,7 +3554,7 @@ canvas.addEventListener('pointermove', (ev) => {
         if (hx) hx.textContent = res;
       } else {
         if (sw) sw.style.background = 'transparent';
-        if (hx) hx.textContent = res?.error === 'IFRAME' ? 'Tab Cap' : 'CORS';
+        if (hx) hx.textContent = res?.error === 'IFRAME' ? 'Iframe' : 'CORS';
       }
     }
     return;
@@ -4397,6 +4397,12 @@ function renderInspector() {
             showToast(`Picked ${p.chromaColor}!`, 'ok');
           }
         } catch (_) {}
+        return;
+      }
+      if (isIframeOnly) {
+        showToast('Your browser blocks reading Website iframe pixels directly — use the Key Color picker below or BG Blend Mode.', 'warn');
+        const colInput = dyn.querySelector('input[type="color"]');
+        if (colInput) colInput.click();
         return;
       }
       setChromaPickingMode(s.id);

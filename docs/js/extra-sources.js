@@ -487,7 +487,7 @@
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText('Website URL Source', s.x + s.w / 2, s.y + s.h / 2 - 12);
         ctx.fillStyle = '#94a3b8'; ctx.font = '500 12px Inter, system-ui, sans-serif';
-        ctx.fillText('Paste URL or Capture Tab in Edit panel', s.x + s.w / 2, s.y + s.h / 2 + 12);
+        ctx.fillText('Paste URL or Load Folder in Edit panel', s.x + s.w / 2, s.y + s.h / 2 + 12);
         ctx.restore();
       }
       if (Number(p.borderWidth) > 0 && !p.chromaEnabled) {
