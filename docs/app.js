@@ -168,6 +168,7 @@ function createDefaultState() {
     chatUrl: '',
     failover: { mode: 'animated', text: 'Reconnecting... Please wait', timeoutSec: 6 },
     slotMedia: { intro: '', break: '', ending: '', failover: '' }, // IndexedDB media IDs per slot
+    fx: { active: [], intensity: 60 },
     stats: { totalLiveSec: 0, lastSessionSec: 0, history: [] },
     logs: [],
   };
@@ -186,6 +187,7 @@ function loadState() {
       audio: { ...def.audio, ...(parsed.audio || {}) },
       failover: { ...def.failover, ...(parsed.failover || {}) },
       slotMedia: { ...def.slotMedia, ...(parsed.slotMedia || {}) },
+      fx: { active: Array.isArray(parsed.fx?.active) ? parsed.fx.active : [], intensity: Number(parsed.fx?.intensity) || 60 },
       stats: { ...def.stats, ...(parsed.stats || {}) },
     };
     if (!Array.isArray(merged.scenes) || !merged.scenes.length) merged.scenes = createDefaultScenes();
@@ -407,6 +409,63 @@ function drawVoiceWaveBorder(x, y, w, h, accent, level, style, shape = 'rect') {
       ctx.fillStyle = accent;
       ctx.globalAlpha = 0.55 + intensity * 0.45;
       ctx.fillRect(startX + i * (bw + 3), baseY - bh, bw, bh);
+    }
+  } else if (style === 'soundwave') {
+    // Oscilloscope-style speaking waveform along bottom edge
+    ctx.beginPath();
+    const midY = y + h - 18;
+    const steps = 40;
+    for (let i = 0; i <= steps; i++) {
+      const px = x + 12 + (i / steps) * (w - 24);
+      const env = Math.sin((i / steps) * Math.PI);
+      const py = midY + Math.sin(tickerOffset * 0.18 + i * 0.55) * (6 + intensity * 24) * env;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.5 + intensity * 2.5;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 10 + intensity * 16;
+    ctx.stroke();
+  } else if (style === 'rainbow') {
+    // Animated RGB gamer glow reacting to voice
+    const hue = (tickerOffset * 3) % 360;
+    const col = `hsl(${hue}, 95%, 62%)`;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 3 + intensity * 9;
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 12 + intensity * 28;
+    strokeShapeOutline(ctx, x, y, w, h, shape);
+  } else if (style === 'brackets') {
+    // Esports glowing corner brackets
+    const bl = Math.max(18, Math.min(w, h) * 0.24);
+    const pad = 4 + intensity * 6;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3 + intensity * 4;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 8 + intensity * 20;
+    ctx.beginPath();
+    ctx.moveTo(x - pad, y - pad + bl); ctx.lineTo(x - pad, y - pad); ctx.lineTo(x - pad + bl, y - pad);
+    ctx.moveTo(x + w + pad - bl, y - pad); ctx.lineTo(x + w + pad, y - pad); ctx.lineTo(x + w + pad, y - pad + bl);
+    ctx.moveTo(x - pad, y + h + pad - bl); ctx.lineTo(x - pad, y + h + pad); ctx.lineTo(x - pad + bl, y + h + pad);
+    ctx.moveTo(x + w + pad - bl, y + h + pad); ctx.lineTo(x + w + pad, y + h + pad); ctx.lineTo(x + w + pad, y + h + pad - bl);
+    ctx.stroke();
+  } else if (style === 'orbital') {
+    // Orbiting glowing voice dots around center
+    const cx = x + w / 2, cy = y + h / 2;
+    const rx = (w / 2) + 8 + intensity * 8;
+    const ry = (h / 2) + 8 + intensity * 8;
+    const count = 14;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + tickerOffset * 0.03;
+      const dx = cx + Math.cos(a) * rx;
+      const dy = cy + Math.sin(a) * ry;
+      const dr = 3 + intensity * 5 + Math.sin(tickerOffset * 0.14 + i) * 1.5;
+      ctx.beginPath();
+      ctx.arc(dx, dy, Math.max(2, dr), 0, Math.PI * 2);
+      ctx.fillStyle = accent;
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = 10;
+      ctx.fill();
     }
   } else {
     ctx.strokeStyle = accent;
@@ -1080,6 +1139,298 @@ function updateLockAllBtn() {
   btn.textContent = allLocked ? 'Unlock All' : 'Lock All';
 }
 
+// Pure Canvas 2D Atmospheric Effects (Snow, Lightning, Rain, Lights, Sparks, Confetti) & Gift Bursts
+const FX_DEFS = [
+  { id: 'snow', label: 'Snowfall' },
+  { id: 'lightning', label: 'Lightning' },
+  { id: 'rain', label: 'Rain' },
+  { id: 'lights', label: 'Xmas Lights' },
+  { id: 'sparks', label: 'Gold Sparks' },
+  { id: 'confetti', label: 'Confetti' },
+];
+const GIFT_DEFS = [
+  { id: 'hearts', label: 'Hearts' },
+  { id: 'coins', label: 'Gold Coins' },
+  { id: 'fireworks', label: 'Fireworks' },
+  { id: 'stars', label: 'Star Shower' },
+  { id: 'thunder', label: 'Thunder' },
+  { id: 'confetti', label: 'Confetti Pop' },
+];
+
+const fxParticles = {
+  snow: Array.from({ length: 140 }, () => ({ x: Math.random() * BASE_W, y: Math.random() * BASE_H, r: 1.5 + Math.random() * 3.8, vy: 0.7 + Math.random() * 1.8, vx: Math.random() * 0.6 - 0.3, p: Math.random() * 6.28 })),
+  rain: Array.from({ length: 180 }, () => ({ x: Math.random() * BASE_W, y: Math.random() * BASE_H, l: 14 + Math.random() * 18, vy: 11 + Math.random() * 8 })),
+  sparks: Array.from({ length: 90 }, () => ({ x: Math.random() * BASE_W, y: Math.random() * BASE_H, r: 1.5 + Math.random() * 3, vy: 0.8 + Math.random() * 1.6, p: Math.random() * 6.28 })),
+  confetti: Array.from({ length: 120 }, () => ({ x: Math.random() * BASE_W, y: Math.random() * BASE_H, w: 6 + Math.random() * 6, h: 4 + Math.random() * 5, vy: 1.5 + Math.random() * 2.5, rot: Math.random() * 6.28, col: ['#f43f5e', '#f59e0b', '#10b981', '#38bdf8', '#a855f7'][Math.floor(Math.random() * 5)] })),
+};
+let activeBolt = null; // { pts, alpha }
+let nextBoltAt = Date.now() + 2600;
+const giftBursts = []; // array of active gift particles
+
+function spawnLightningBolt() {
+  const startX = 180 + Math.random() * (BASE_W - 360);
+  const pts = [{ x: startX, y: 0 }];
+  let x = startX, y = 0;
+  while (y < BASE_H * 0.82) {
+    x += (Math.random() - 0.5) * 90;
+    y += 45 + Math.random() * 55;
+    pts.push({ x, y });
+  }
+  activeBolt = { pts, alpha: 1 };
+}
+
+function drawVectorHeart(c, x, y, size, color, alpha) {
+  c.save();
+  c.translate(x, y);
+  c.scale(size / 20, size / 20);
+  c.globalAlpha = alpha;
+  c.fillStyle = color;
+  c.beginPath();
+  c.moveTo(0, 6);
+  c.bezierCurveTo(-12, -6, -12, -16, 0, -8);
+  c.bezierCurveTo(12, -16, 12, -6, 0, 6);
+  c.fill();
+  c.restore();
+}
+
+function drawVectorStar(c, x, y, r, color, alpha) {
+  c.save();
+  c.translate(x, y);
+  c.globalAlpha = alpha;
+  c.fillStyle = color;
+  c.beginPath();
+  for (let i = 0; i < 5; i++) {
+    const a = (i * 4 * Math.PI) / 5 - Math.PI / 2;
+    const px = Math.cos(a) * r, py = Math.sin(a) * r;
+    if (i === 0) c.moveTo(px, py); else c.lineTo(px, py);
+  }
+  c.closePath();
+  c.fill();
+  c.restore();
+}
+
+function triggerGiftBurst(kind) {
+  if (kind === 'thunder') {
+    spawnLightningBolt();
+    showToast('Thunder strike!', 'info');
+    return;
+  }
+  if (kind === 'fireworks') {
+    for (let b = 0; b < 3; b++) {
+      const fx = 220 + Math.random() * (BASE_W - 440);
+      const fy = 120 + Math.random() * (BASE_H * 0.45);
+      const col = ['#f43f5e', '#facc15', '#38bdf8', '#a855f7', '#4ade80'][Math.floor(Math.random() * 5)];
+      for (let i = 0; i < 28; i++) {
+        const a = (i / 28) * Math.PI * 2;
+        const spd = 2.2 + Math.random() * 3.8;
+        giftBursts.push({ kind: 'spark', x: fx, y: fy, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, life: 1, r: 2.5 + Math.random() * 2.5, col });
+      }
+    }
+    showToast('Fireworks burst!', 'ok');
+    return;
+  }
+  const count = kind === 'confetti' ? 70 : 32;
+  for (let i = 0; i < count; i++) {
+    const col = ['#f43f5e', '#f59e0b', '#10b981', '#38bdf8', '#ec4899'][Math.floor(Math.random() * 5)];
+    if (kind === 'hearts') {
+      giftBursts.push({ kind: 'heart', x: BASE_W * (0.2 + Math.random() * 0.6), y: BASE_H + Math.random() * 40, vx: (Math.random() - 0.5) * 2.2, vy: -(3 + Math.random() * 3.4), life: 1, r: 18 + Math.random() * 14, col: i % 2 === 0 ? '#f43f5e' : '#fb7185' });
+    } else if (kind === 'coins') {
+      giftBursts.push({ kind: 'coin', x: 120 + Math.random() * (BASE_W - 240), y: BASE_H + 20, vx: (Math.random() - 0.5) * 2.5, vy: -(6 + Math.random() * 5), g: 0.14, life: 1, r: 12 + Math.random() * 6, col: '#facc15' });
+    } else if (kind === 'stars') {
+      giftBursts.push({ kind: 'star', x: Math.random() * BASE_W, y: -20 - Math.random() * 80, vx: (Math.random() - 0.5) * 1.4, vy: 3.5 + Math.random() * 3.5, life: 1, r: 10 + Math.random() * 10, col: i % 2 === 0 ? '#fde047' : '#fbbf24' });
+    } else {
+      giftBursts.push({ kind: 'confetti', x: BASE_W / 2 + (Math.random() - 0.5) * 180, y: BASE_H * 0.55, vx: (Math.random() - 0.5) * 12, vy: -(5 + Math.random() * 8), g: 0.2, life: 1, r: 7 + Math.random() * 5, col });
+    }
+  }
+  showToast(`Gift burst: ${kind}!`, 'ok');
+}
+
+function renderLiveFx(c) {
+  const active = appState.fx?.active || [];
+  const frac = Math.max(0.15, Math.min(1, (appState.fx?.intensity ?? 60) / 100));
+
+  if (active.includes('snow')) {
+    const n = Math.round(fxParticles.snow.length * frac);
+    c.save();
+    c.fillStyle = '#ffffff';
+    for (let i = 0; i < n; i++) {
+      const f = fxParticles.snow[i];
+      f.y += f.vy;
+      f.x += f.vx + Math.sin(tickerOffset * 0.02 + f.p) * 0.5;
+      if (f.y > BASE_H + 6) { f.y = -6; f.x = Math.random() * BASE_W; }
+      if (f.x > BASE_W + 6) f.x = -6;
+      if (f.x < -6) f.x = BASE_W + 6;
+      c.globalAlpha = 0.45 + (f.r / 5.5) * 0.5;
+      c.beginPath(); c.arc(f.x, f.y, f.r, 0, Math.PI * 2); c.fill();
+    }
+    c.restore();
+  }
+
+  if (active.includes('rain')) {
+    const n = Math.round(fxParticles.rain.length * frac);
+    c.save();
+    c.strokeStyle = 'rgba(148, 210, 255, 0.55)';
+    c.lineWidth = 1.6;
+    c.beginPath();
+    for (let i = 0; i < n; i++) {
+      const d = fxParticles.rain[i];
+      d.y += d.vy; d.x -= 2.4;
+      if (d.y > BASE_H) { d.y = -20; d.x = Math.random() * (BASE_W + 120); }
+      c.moveTo(d.x, d.y); c.lineTo(d.x - 4, d.y + d.l);
+    }
+    c.stroke();
+    c.restore();
+  }
+
+  if (active.includes('sparks')) {
+    const n = Math.round(fxParticles.sparks.length * frac);
+    c.save();
+    for (let i = 0; i < n; i++) {
+      const sp = fxParticles.sparks[i];
+      sp.y -= sp.vy;
+      sp.x += Math.sin(tickerOffset * 0.03 + sp.p) * 0.6;
+      if (sp.y < -8) { sp.y = BASE_H + 8; sp.x = Math.random() * BASE_W; }
+      c.globalAlpha = 0.35 + Math.sin(tickerOffset * 0.08 + sp.p) * 0.3;
+      c.fillStyle = '#fbbf24';
+      c.beginPath(); c.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2); c.fill();
+    }
+    c.restore();
+  }
+
+  if (active.includes('confetti')) {
+    const n = Math.round(fxParticles.confetti.length * frac);
+    c.save();
+    for (let i = 0; i < n; i++) {
+      const cf = fxParticles.confetti[i];
+      cf.y += cf.vy; cf.rot += 0.08;
+      if (cf.y > BASE_H + 10) { cf.y = -10; cf.x = Math.random() * BASE_W; }
+      c.save(); c.translate(cf.x, cf.y); c.rotate(cf.rot);
+      c.fillStyle = cf.col; c.fillRect(-cf.w / 2, -cf.h / 2, cf.w, cf.h);
+      c.restore();
+    }
+    c.restore();
+  }
+
+  if (active.includes('lights')) {
+    const bulbs = ['#ef4444', '#facc15', '#22c55e', '#38bdf8', '#f472b6'];
+    const count = 24;
+    c.save();
+    c.strokeStyle = 'rgba(30,41,59,0.9)';
+    c.lineWidth = 2.5;
+    c.beginPath();
+    for (let i = 0; i <= count; i++) {
+      const bx = (i / count) * BASE_W;
+      const by = 14 + Math.sin((i / count) * Math.PI * 4) * 9 + 8;
+      if (i === 0) c.moveTo(bx, by); else c.lineTo(bx, by);
+    }
+    c.stroke();
+    for (let i = 1; i < count; i++) {
+      const bx = (i / count) * BASE_W;
+      const by = 14 + Math.sin((i / count) * Math.PI * 4) * 9 + 8;
+      const col = bulbs[i % bulbs.length];
+      const glow = 0.55 + Math.sin(tickerOffset * 0.08 + i * 1.1) * 0.4;
+      c.globalAlpha = glow;
+      c.fillStyle = col;
+      c.shadowColor = col;
+      c.shadowBlur = 14;
+      c.beginPath(); c.arc(bx, by + 5, 5.5, 0, Math.PI * 2); c.fill();
+    }
+    c.restore();
+  }
+
+  if (active.includes('lightning') && Date.now() >= nextBoltAt) {
+    spawnLightningBolt();
+    nextBoltAt = Date.now() + 2600 + Math.random() * 4800;
+  }
+  if (activeBolt && activeBolt.alpha > 0.02) {
+    c.save();
+    c.fillStyle = `rgba(226, 238, 255, ${activeBolt.alpha * 0.28})`;
+    c.fillRect(0, 0, BASE_W, BASE_H);
+    c.strokeStyle = `rgba(255,255,255,${activeBolt.alpha})`;
+    c.shadowColor = '#93c5fd';
+    c.shadowBlur = 24;
+    c.lineWidth = 5;
+    c.beginPath();
+    activeBolt.pts.forEach((pt, idx) => idx === 0 ? c.moveTo(pt.x, pt.y) : c.lineTo(pt.x, pt.y));
+    c.stroke();
+    c.restore();
+    activeBolt.alpha -= 0.055;
+    if (activeBolt.alpha <= 0.02) activeBolt = null;
+  }
+
+  // Active one-click Gift Burst particles
+  for (let i = giftBursts.length - 1; i >= 0; i--) {
+    const g = giftBursts[i];
+    g.x += g.vx; g.y += g.vy;
+    if (g.g) g.vy += g.g;
+    g.life -= 0.012;
+    if (g.life <= 0) { giftBursts.splice(i, 1); continue; }
+    if (g.kind === 'heart') drawVectorHeart(c, g.x, g.y, g.r, g.col, g.life);
+    else if (g.kind === 'star') drawVectorStar(c, g.x, g.y, g.r, g.col, g.life);
+    else if (g.kind === 'coin') {
+      c.save(); c.globalAlpha = g.life; c.fillStyle = '#facc15'; c.strokeStyle = '#b45309'; c.lineWidth = 2.5;
+      c.beginPath(); c.arc(g.x, g.y, g.r, 0, Math.PI * 2); c.fill(); c.stroke(); c.restore();
+    } else if (g.kind === 'confetti') {
+      c.save(); c.globalAlpha = g.life; c.fillStyle = g.col; c.fillRect(g.x, g.y, g.r, g.r * 0.65); c.restore();
+    } else {
+      c.save(); c.globalAlpha = g.life; c.fillStyle = g.col; c.shadowColor = g.col; c.shadowBlur = 10;
+      c.beginPath(); c.arc(g.x, g.y, g.r, 0, Math.PI * 2); c.fill(); c.restore();
+    }
+  }
+}
+
+function renderFxControls() {
+  const tg = $('fxTogglesGrid');
+  if (!tg) return;
+  tg.innerHTML = '';
+  const active = appState.fx?.active || [];
+  FX_DEFS.forEach((d) => {
+    const on = active.includes(d.id);
+    const b = document.createElement('button');
+    b.className = `preset-card ${on ? 'fx-on' : ''}`;
+    b.style.borderColor = on ? 'var(--accent)' : '';
+    b.style.background = on ? 'var(--accent-soft)' : '';
+    b.innerHTML = `<div class="row-gap space-between"><span>${escapeHtml(d.label)}</span><span class="status-tag ${on ? 'live' : ''}">${on ? 'ON' : 'OFF'}</span></div>`;
+    b.addEventListener('click', () => {
+      const list = appState.fx.active || [];
+      if (list.includes(d.id)) appState.fx.active = list.filter((x) => x !== d.id);
+      else appState.fx.active = [...list, d.id];
+      if (d.id === 'lightning' && appState.fx.active.includes('lightning')) spawnLightningBolt();
+      saveState();
+      renderFxControls();
+    });
+    tg.appendChild(b);
+  });
+
+  const gg = $('giftBurstsGrid');
+  if (gg && !gg.childElementCount) {
+    GIFT_DEFS.forEach((g) => {
+      const b = document.createElement('button');
+      b.className = 'preset-card';
+      b.innerHTML = `<strong>${escapeHtml(g.label)}</strong>`;
+      b.addEventListener('click', () => triggerGiftBurst(g.id));
+      gg.appendChild(b);
+    });
+  }
+
+  $('fxIntensitySlider').value = appState.fx?.intensity ?? 60;
+  $('fxIntensityVal').textContent = `${appState.fx?.intensity ?? 60}%`;
+}
+
+$('fxIntensitySlider').addEventListener('input', (e) => {
+  appState.fx.intensity = Number(e.target.value);
+  $('fxIntensityVal').textContent = `${appState.fx.intensity}%`;
+  saveState();
+});
+$('fxClearAllBtn').addEventListener('click', () => {
+  appState.fx.active = [];
+  giftBursts.length = 0;
+  activeBolt = null;
+  saveState();
+  renderFxControls();
+  showToast('All effects turned off.', 'info');
+});
+
 // Navigation (Home, Studio, Plugins & Backup, Platforms, VPS, Errors)
 function openView(tab) {
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
@@ -1732,6 +2083,7 @@ function renderStage() {
   if (pinnedMessage && pinnedMessage.text) {
     drawPinnedCard(ctx, pinnedMessage);
   }
+  renderLiveFx(ctx);
   ctx.restore();
 
   // Render PROGRAM monitor independently when Studio Mode is ON
@@ -1765,6 +2117,7 @@ function renderStage() {
       pCtx.fillText('LIVE', BASE_W - 82, 40);
     }
     if (pinnedMessage && pinnedMessage.text) drawPinnedCard(pCtx, pinnedMessage);
+    renderLiveFx(pCtx);
     pCtx.restore();
   }
 
@@ -2661,7 +3014,16 @@ function renderInspector() {
     addSelect('Frame Shape', p.shape || 'rounded', shapeOptions, (v) => { p.shape = v; });
     addColor('Accent / Wave Color', p.borderColor || '#6366f1', (v) => { p.borderColor = v; });
     addSlider('Border Width', Number(p.borderWidth) || 0, 0, 20, 1, 'px', (v) => { p.borderWidth = v; });
-    addSelect('Voice Wave (Speaks Only)', p.waveStyle || 'ring', [['ring', 'Glowing Ring Wave'], ['bars', 'Equalizer Bars'], ['pulse', 'Pulse Border'], ['off', 'Off']], (v) => { p.waveStyle = v; });
+    addSelect('Voice Wave (Speaks Only)', p.waveStyle || 'ring', [
+      ['ring', 'Glowing Ring Wave'],
+      ['bars', 'Equalizer Bars'],
+      ['soundwave', 'Soundwave Line'],
+      ['rainbow', 'RGB Rainbow Glow'],
+      ['brackets', 'Corner Brackets'],
+      ['orbital', 'Orbital Dots'],
+      ['pulse', 'Pulse Border'],
+      ['off', 'Off'],
+    ], (v) => { p.waveStyle = v; });
     addField('Avatar Initials (Cam Off)', `<input type="text" maxlength="3" value="${escapeHtml(p.avatarText || 'RC')}" />`).addEventListener('input', (e) => { p.avatarText = e.target.value; saveState(); });
     const avBtn = document.createElement('label');
     avBtn.className = 'btn btn-xs btn-ghost file-btn full';
@@ -3507,6 +3869,7 @@ function refreshAllUi() {
   renderStats();
   renderLogs();
   renderVideoLibrary();
+  renderFxControls();
   updateStudioModeUi();
   refreshMicDevices();
   if (appState.chatUrl && $('chatUrlInput')) {
