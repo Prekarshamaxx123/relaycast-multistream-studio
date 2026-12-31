@@ -568,9 +568,14 @@
       if (iconStyle === 'image' && p.micIconSrc && helpers.getImage) {
         const img = helpers.getImage(p.micIconSrc);
         if (img && img.complete && img.naturalWidth > 0) {
+          const diam = r * 1.76;
+          const nw = img.naturalWidth, nh = img.naturalHeight;
+          const scale = Math.max(diam / nw, diam / nh);
+          const sw = diam / scale, sh = diam / scale;
+          const sx = (nw - sw) / 2, sy = (nh - sh) / 2;
           ctx.save();
           ctx.beginPath(); ctx.arc(cx, my, r * 0.88, 0, Math.PI * 2); ctx.clip();
-          ctx.drawImage(img, cx - r * 0.88, my - r * 0.88, r * 1.76, r * 1.76);
+          ctx.drawImage(img, sx, sy, sw, sh, cx - r * 0.88, my - r * 0.88, diam, diam);
           ctx.restore();
         } else {
           ctx.font = `700 ${Math.round(r * 0.62)}px Inter, system-ui, sans-serif`;

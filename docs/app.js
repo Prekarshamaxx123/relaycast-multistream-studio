@@ -194,7 +194,7 @@ function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
         const entry = websiteFrameEls.get(s.id);
         if (entry && localHtmlCache.has(p.localHtmlId)) {
           entry.bundle = localHtmlCache.get(p.localHtmlId);
-          entry.frame.src = `sandbox.html?v=20261231bg&r=${Date.now()}`;
+          entry.frame.src = `sandbox.html?v=20261231bh&r=${Date.now()}`;
           showToast('Reloaded local HTML bundle!', 'info');
         }
       });
@@ -3812,11 +3812,15 @@ function renderSources() {
     });
   }
   const query = ($('sourcesSearchInput')?.value || '').trim().toLowerCase();
+  let draggingLayerId = null;
   for (let i = sc.sources.length - 1; i >= 0; i--) {
     const s = sc.sources[i];
     if (query && !String(s.name || '').toLowerCase().includes(query) && !String(s.type || '').toLowerCase().includes(query) && !String(s.group || '').toLowerCase().includes(query)) continue;
     const el = document.createElement('div');
     el.className = `dock-item ${s.id === selectedSourceId ? 'active' : ''}`;
+    el.draggable = true;
+    el.dataset.srcId = s.id;
+    el.title = 'Drag to reorder layer';
     const grpTag = s.group ? `<span class="tiny muted" style="margin-left:4px;">[${escapeHtml(s.group)}]</span>` : '';
     el.innerHTML = `
       <div class="dock-item-main">
@@ -3831,6 +3835,54 @@ function renderSources() {
         <button class="icon-btn" title="Delete" data-del-src="${s.id}">${ICONS.trash}</button>
       </div>
     `;
+    el.addEventListener('dragstart', (ev) => {
+      if (ev.target.closest('button') || ev.target.closest('input')) { ev.preventDefault(); return; }
+      draggingLayerId = s.id;
+      el.classList.add('dragging-layer');
+      try {
+        ev.dataTransfer.effectAllowed = 'move';
+        ev.dataTransfer.setData('text/plain', s.id);
+      } catch (_) {}
+    });
+    el.addEventListener('dragend', () => {
+      draggingLayerId = null;
+      list.querySelectorAll('.dragging-layer, .drop-above, .drop-below').forEach((n) => {
+        n.classList.remove('dragging-layer', 'drop-above', 'drop-below');
+      });
+    });
+    el.addEventListener('dragover', (ev) => {
+      if (!draggingLayerId || draggingLayerId === s.id) return;
+      ev.preventDefault();
+      try { ev.dataTransfer.dropEffect = 'move'; } catch (_) {}
+      const rect = el.getBoundingClientRect();
+      const above = ev.clientY < rect.top + rect.height / 2;
+      el.classList.toggle('drop-above', above);
+      el.classList.toggle('drop-below', !above);
+    });
+    el.addEventListener('dragleave', () => {
+      el.classList.remove('drop-above', 'drop-below');
+    });
+    el.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      const fromId = draggingLayerId || ev.dataTransfer?.getData('text/plain');
+      el.classList.remove('drop-above', 'drop-below');
+      if (!fromId || fromId === s.id) return;
+      const fromIdx = sc.sources.findIndex((x) => x.id === fromId);
+      if (fromIdx < 0) return;
+      const rect = el.getBoundingClientRect();
+      const above = ev.clientY < rect.top + rect.height / 2;
+      const [moved] = sc.sources.splice(fromIdx, 1);
+      const targetIdx = sc.sources.findIndex((x) => x.id === s.id);
+      if (targetIdx < 0) { sc.sources.splice(fromIdx, 0, moved); return; }
+      // Sources list is rendered top=highest index, bottom=lowest index
+      const insertIdx = above ? targetIdx + 1 : targetIdx;
+      sc.sources.splice(insertIdx, 0, moved);
+      selectedSourceId = moved.id;
+      draggingLayerId = null;
+      saveState();
+      renderSources();
+      renderInspector();
+    });
     el.addEventListener('click', (e) => {
       if (e.target.closest('button') || e.target.closest('input')) return;
       selectedSourceId = s.id;
@@ -4960,7 +5012,7 @@ function renderInspector() {
       if (!entry) return;
       if (p.localHtmlId && localHtmlCache.has(p.localHtmlId)) {
         entry.bundle = localHtmlCache.get(p.localHtmlId);
-        entry.frame.src = `sandbox.html?v=20261231bg&r=${Date.now()}`;
+        entry.frame.src = `sandbox.html?v=20261231bh&r=${Date.now()}`;
         showToast('Reloaded local HTML bundle!', 'info');
       } else if (p.url && isSafeHttpUrl(p.url)) {
         entry.frame.src = p.url;
@@ -5022,25 +5074,41 @@ function renderInspector() {
     if (p.micIcon === 'custom') {
       addField('Icon Short Text (1-3 chars)', `<input type="text" maxlength="3" value="${escapeHtml(p.micIconText || 'MIC')}" />`).addEventListener('input', (e) => { p.micIconText = e.target.value; saveState(); });
     }
-    if (p.micIcon === 'image') {
-      const micUpLbl = document.createElement('label');
-      micUpLbl.className = 'btn btn-xs btn-primary file-btn full';
-      micUpLbl.style.marginBottom = '6px';
-      micUpLbl.innerHTML = 'Upload Custom Mic Icon<input type="file" accept="image/*" hidden />';
-      micUpLbl.querySelector('input').addEventListener('change', (e) => {
-        const f = e.target.files?.[0]; e.target.value = '';
-        if (!f) return;
-        if (f.size > 1_000_000) return showToast('Icon image must be under 1 MB.', 'warn');
-        const r = new FileReader();
-        r.onload = () => {
-          p.micIconSrc = String(r.result);
-          saveState(); renderInspector();
-          showToast('Custom mic icon uploaded!', 'ok');
-        };
-        r.readAsDataURL(f);
+    const micPhotoRow = document.createElement('div');
+    micPhotoRow.className = 'row-gap';
+    micPhotoRow.style.marginBottom = '6px';
+    const micUpLbl = document.createElement('label');
+    micUpLbl.className = 'btn btn-xs btn-primary file-btn';
+    micUpLbl.style.flex = '1';
+    micUpLbl.innerHTML = `${p.micIconSrc ? 'Change Mic Photo' : 'Upload Mic Photo'}<input type="file" accept="image/*" hidden />`;
+    micUpLbl.querySelector('input').addEventListener('change', (e) => {
+      const f = e.target.files?.[0]; e.target.value = '';
+      if (!f) return;
+      if (f.size > 3_000_000) return showToast('Mic photo must be under 3 MB.', 'warn');
+      const r = new FileReader();
+      r.onload = () => {
+        p.micIcon = 'image';
+        p.micIconSrc = String(r.result);
+        saveState(); renderInspector();
+        showToast('Custom mic photo applied!', 'ok');
+      };
+      r.readAsDataURL(f);
+    });
+    micPhotoRow.appendChild(micUpLbl);
+    if (p.micIconSrc) {
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'btn btn-xs btn-danger-ghost';
+      rmBtn.textContent = 'Remove';
+      rmBtn.addEventListener('click', () => {
+        delete p.micIconSrc;
+        if (p.micIcon === 'image') p.micIcon = 'classic';
+        saveState(); renderInspector();
+        showToast('Mic photo removed.', 'info');
       });
-      dyn.appendChild(micUpLbl);
+      micPhotoRow.appendChild(rmBtn);
     }
+    dyn.appendChild(micPhotoRow);
     addField('Custom Label', `<input type="text" maxlength="16" value="${escapeHtml(p.avatarText || 'MIC LIVE')}" />`).addEventListener('input', (e) => { p.avatarText = e.target.value; saveState(); });
     addSelect('Frame Shape', p.shape || 'rounded', shapeOptions, (v) => { p.shape = v; });
     const micSqBtn = document.createElement('button');
@@ -6750,7 +6818,7 @@ function syncWebsiteIframes() {
           // properly renders SVG chroma filters, animations, and images without blanking.
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
           frame.setAttribute('referrerpolicy', 'no-referrer');
-          frame.src = 'sandbox.html?v=20261231bg';
+          frame.src = 'sandbox.html?v=20261231bh';
         } else {
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
           frame.setAttribute('referrerpolicy', 'no-referrer');
