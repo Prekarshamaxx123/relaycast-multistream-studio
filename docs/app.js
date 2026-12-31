@@ -23,6 +23,7 @@ const LOCAL_EXT_MIME = {
   html: 'text/html', htm: 'text/html', css: 'text/css',
   js: 'text/javascript', mjs: 'text/javascript', cjs: 'text/javascript',
   json: 'application/json', svg: 'image/svg+xml', png: 'image/png',
+  apng: 'image/apng', avif: 'image/avif', bmp: 'image/bmp', jfif: 'image/jpeg',
   jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
   ico: 'image/x-icon', woff: 'font/woff', woff2: 'font/woff2',
   ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav',
@@ -158,7 +159,7 @@ function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
   filesLbl.className = 'btn btn-xs btn-primary file-btn';
   filesLbl.style.flex = '1';
   filesLbl.title = 'Pick a single .html file, OR select .html + linked .js/.css/image files together';
-  filesLbl.innerHTML = 'Load HTML / Files<input type="file" accept=".html,.htm,.css,.js,.mjs,.cjs,.json,.svg,.png,.jpg,.jpeg,.gif,.webp,.ico,.woff,.woff2,.ttf,.otf,.mp3,.wav,.ogg,.m4a,.mp4,.webm,.txt" multiple hidden />';
+  filesLbl.innerHTML = 'Load HTML / Files<input type="file" accept=".html,.htm,.css,.js,.mjs,.cjs,.json,.svg,.png,.apng,.avif,.bmp,.jfif,.jpg,.jpeg,.gif,.webp,.ico,.woff,.woff2,.ttf,.otf,.mp3,.wav,.ogg,.m4a,.mp4,.webm,.txt" multiple hidden />';
   filesLbl.querySelector('input').addEventListener('change', (e) => { handlePick(e.target.files); e.target.value = ''; });
   const dirLbl = document.createElement('label');
   dirLbl.className = 'btn btn-xs btn-ghost file-btn';
@@ -180,7 +181,7 @@ function mountLocalHtmlButtons(dyn, p, s, showReload = true) {
         const entry = websiteFrameEls.get(s.id);
         if (entry && localHtmlCache.has(p.localHtmlId)) {
           entry.bundle = localHtmlCache.get(p.localHtmlId);
-          entry.frame.src = `sandbox.html?v=20261231aq&r=${Date.now()}`;
+          entry.frame.src = `sandbox.html?v=20261231au&r=${Date.now()}`;
           showToast('Reloaded local HTML bundle!', 'info');
         }
       });
@@ -4868,7 +4869,7 @@ function renderInspector() {
       if (!entry) return;
       if (p.localHtmlId && localHtmlCache.has(p.localHtmlId)) {
         entry.bundle = localHtmlCache.get(p.localHtmlId);
-        entry.frame.src = `sandbox.html?v=20261231aq&r=${Date.now()}`;
+        entry.frame.src = `sandbox.html?v=20261231au&r=${Date.now()}`;
         showToast('Reloaded local HTML bundle!', 'info');
       } else if (p.url && isSafeHttpUrl(p.url)) {
         entry.frame.src = p.url;
@@ -6685,7 +6686,7 @@ function syncWebsiteIframes() {
           // Opaque null origin (NO allow-same-origin) prevents any access to stream keys, cookies, or localStorage!
           frame.setAttribute('sandbox', 'allow-scripts allow-forms');
           frame.setAttribute('referrerpolicy', 'no-referrer');
-          frame.src = 'sandbox.html?v=20261231aq';
+          frame.src = 'sandbox.html?v=20261231au';
         } else {
           frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
           frame.setAttribute('referrerpolicy', 'no-referrer');
