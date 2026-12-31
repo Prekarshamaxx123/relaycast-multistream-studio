@@ -156,7 +156,7 @@ function createDefaultState() {
     scenes: createDefaultScenes(),
     activeSceneId: 'scene_main',
     themeId: 'indigo',
-    audio: { micMuted: false, micVol: 100, screenMuted: false, screenVol: 100 },
+    audio: { micMuted: false, micVol: 100, screenMuted: false, screenVol: 100, bgmVol: 45, bgmLoop: true, ducking: true, micWanted: false, micDeviceId: '' },
     qualityMode: 'auto',
     streamMode: 'browser',
     showWidgetFrames: true,
@@ -273,6 +273,7 @@ function drawScrollingStrip(targetCtx, sourceId, x, y, w, h, opts) {
   targetCtx.restore();
 }
 let previewFailover = false;
+let previewTemplateScene = null; // Preview a default Intro template on the canvas WITHOUT adding it to Scenes!
 let currentFailoverCount = 0;
 let showSafeGrid = false;
 let snapGuideX = false;
@@ -597,14 +598,15 @@ function openMediaDb() {
 async function saveVideoBlob(file, customName = '') {
   const db = await openMediaDb();
   const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name || '');
-  const isImg = !isGif && (file.type || '').startsWith('image/');
-  const kind = isGif ? 'gif' : isImg ? 'photo' : 'video';
+  const isAudio = (file.type || '').startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac)$/i.test(file.name || '');
+  const isImg = !isGif && !isAudio && (file.type || '').startsWith('image/');
+  const kind = isAudio ? 'audio' : isGif ? 'gif' : isImg ? 'photo' : 'video';
   const entry = {
-    id: uid(kind === 'video' ? 'vid' : 'img'),
+    id: uid(kind === 'video' ? 'vid' : kind === 'audio' ? 'aud' : 'img'),
     name: (customName || file.name || 'Media Item').trim().slice(0, 48),
     kind,
     size: file.size || 0,
-    type: file.type || (kind === 'video' ? 'video/mp4' : 'image/png'),
+    type: file.type || (kind === 'video' ? 'video/mp4' : kind === 'audio' ? 'audio/mpeg' : 'image/png'),
     addedAt: Date.now(),
     blob: file,
   };
@@ -705,7 +707,8 @@ async function renderVideoLibrary() {
   if (!box) return;
   box.innerHTML = '';
   try {
-    const items = await listVideoEntries();
+    const allItems = await listVideoEntries();
+    const items = allItems.filter((it) => it.kind !== 'audio' && !(it.type || '').startsWith('audio/'));
     renderMediaSlots(items);
     if (!items.length) {
       box.innerHTML = '<div class="muted tiny">No local videos, photos, or GIFs uploaded yet.</div>';
@@ -1559,24 +1562,49 @@ function renderThemesAndPresets() {
     lg.appendChild(card);
   });
 
-  // Studio Intro & Scene Templates category (explicit Add button — never auto-adds on card click!)
+  // Studio Intro & Scene Templates category (visual 16:9 thumbnail + Preview + explicit Add!)
   const ig = $('introPresetsGrid');
   ig.innerHTML = '';
+  const themeNow = COLOR_THEMES.find((x) => x.id === appState.themeId) || COLOR_THEMES[0];
   INTRO_TEMPLATES.forEach((tpl) => {
     const card = document.createElement('div');
     card.className = 'preset-card';
     card.style.cursor = 'default';
+    let thumbInner;
+    if (tpl.id === 'live') {
+      thumbInner = `<div class="lt-box lt-screen" style="inset:4px"></div><div class="lt-box lt-cam" style="right:6px;bottom:14px;width:28%;height:34%;border-color:${themeNow.accent}"></div><div style="position:absolute;left:4px;right:4px;bottom:4px;height:10px;background:${themeNow.accent};opacity:0.85;border-radius:2px"></div>`;
+    } else if (tpl.id === 'chat') {
+      thumbInner = `<div class="lt-box lt-cam" style="left:10%;right:10%;top:8%;bottom:18%;border-color:${themeNow.accent}"></div><div style="position:absolute;left:10%;right:35%;bottom:6px;height:10px;background:${themeNow.accent};border-radius:2px"></div>`;
+    } else {
+      thumbInner = `<div class="t-main">${escapeHtml(tpl.title)}</div><div class="t-sub">${escapeHtml(tpl.sub)}</div>`;
+    }
     card.innerHTML = `
+      <div class="tpl-thumb" style="background:${themeNow.bg};border-color:${hexToRgba(themeNow.accent, 0.45)}">${thumbInner}</div>
       <div class="row-gap space-between">
         <div>
-          <strong style="display:block;font-size:0.8rem;">${escapeHtml(tpl.name)}</strong>
+          <strong style="display:block;font-size:0.78rem;">${escapeHtml(tpl.name)}</strong>
           <span class="muted tiny">${escapeHtml(tpl.subtitle)}</span>
         </div>
-        <button class="btn btn-xs btn-primary" data-add-tpl="${tpl.id}">Add</button>
+        <div class="row-gap">
+          <button class="btn btn-xs btn-ghost" data-prev-tpl="${tpl.id}">Preview</button>
+          <button class="btn btn-xs btn-primary" data-add-tpl="${tpl.id}">Add</button>
+        </div>
       </div>
     `;
+    card.querySelector('[data-prev-tpl]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const t = COLOR_THEMES.find((x) => x.id === appState.themeId) || COLOR_THEMES[0];
+      if (previewTemplateScene && previewTemplateScene.name === tpl.name) {
+        previewTemplateScene = null;
+        showToast('Exited template preview.', 'info');
+      } else {
+        previewTemplateScene = createSceneFromTemplate(tpl, t);
+        showToast(`Previewing "${tpl.name}" (click Preview again to exit).`, 'info');
+      }
+    });
     card.querySelector('[data-add-tpl]').addEventListener('click', (e) => {
       e.stopPropagation();
+      previewTemplateScene = null;
       const t = COLOR_THEMES.find((x) => x.id === appState.themeId) || COLOR_THEMES[0];
       const sc = createSceneFromTemplate(tpl, t);
       appState.scenes.push(sc);
@@ -1600,6 +1628,17 @@ function renderThemesAndPresets() {
       const target = btn.dataset.introTab;
       document.querySelectorAll('.sub-tab[data-intro-tab]').forEach((b) => b.classList.toggle('active', b === btn));
       document.querySelectorAll('#cat-intro .sub-pane').forEach((p) => p.classList.toggle('active', p.id === `intro-sub-${target}`));
+    });
+  });
+
+  // Sub-tabs inside Audio (Mixer | Music | SFX)
+  document.querySelectorAll('.sub-tab[data-audio-tab]').forEach((btn) => {
+    if (btn.dataset.wired) return;
+    btn.dataset.wired = '1';
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.audioTab;
+      document.querySelectorAll('.sub-tab[data-audio-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('#cat-audio .sub-pane').forEach((p) => p.classList.toggle('active', p.id === `audio-sub-${target}`));
     });
   });
 }
@@ -2034,6 +2073,16 @@ function renderStage() {
   tickerOffset += 1.4;
   if (previewFailover) {
     renderFailoverPreview();
+  } else if (previewTemplateScene) {
+    for (const s of previewTemplateScene.sources) renderSource(s, false);
+    ctx.save();
+    ctx.fillStyle = 'rgba(99,102,241,0.9)';
+    ctx.fillRect(BASE_W / 2 - 150, 18, 300, 32);
+    ctx.fillStyle = '#fff';
+    ctx.font = '700 13px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`TEMPLATE PREVIEW: ${previewTemplateScene.name}`, BASE_W / 2, 38);
+    ctx.restore();
   } else {
     const sc = activeScene();
     if (sc) for (const s of sc.sources) renderSource(s, live.active);
@@ -3204,49 +3253,246 @@ async function refreshMicDevices() {
   } catch (_) {}
 }
 
-async function toggleMicCapture() {
-  // Resume AudioContext synchronously inside user click gesture
+async function toggleMicCapture(forceStart = false) {
   ensureAudioGraph();
   if (media.audioCtx.state === 'suspended') media.audioCtx.resume().catch(() => {});
 
-  if (media.micStream) {
+  if (media.micStream && !forceStart) {
     media.micStream.getTracks().forEach((t) => t.stop());
     media.micStream = null;
+    appState.audio.micWanted = false;
+    saveState();
     updateLiveHud();
     showToast('Microphone stopped.', 'info');
     return;
   }
+  if (media.micStream && forceStart) return;
   if (!navigator.mediaDevices?.getUserMedia) {
     showToast('Microphone requires HTTPS or localhost.', 'err');
     return;
   }
   try {
-    const deviceId = $('micDeviceSelect')?.value || '';
+    const deviceId = $('micDeviceSelect')?.value || appState.audio.micDeviceId || '';
     const audioConstraint = deviceId
       ? { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       : { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
     const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
     media.micStream = stream;
     appState.audio.micMuted = false;
+    appState.audio.micWanted = true;
+    appState.audio.micDeviceId = deviceId;
+    saveState();
     connectAudioTrack(stream, 'mic');
     await refreshMicDevices();
     applyAudioUi();
     updateLiveHud();
-    showToast('Microphone active!', 'ok');
+    if (!forceStart) showToast('Microphone active!', 'ok');
   } catch (err) {
     logEvent('error', 'Microphone', err.message);
-    showToast(err.name === 'NotAllowedError' ? 'Microphone permission denied. Allow mic in browser settings.' : `Mic error: ${err.message}`, 'err');
+    if (!forceStart) {
+      showToast(err.name === 'NotAllowedError' ? 'Microphone permission denied. Allow mic in browser settings.' : `Mic error: ${err.message}`, 'err');
+    } else {
+      showToast('Click MIC to resume microphone after refresh.', 'warn');
+    }
   }
 }
 
-$('startMicOnlyBtn').addEventListener('click', toggleMicCapture);
+$('startMicOnlyBtn').addEventListener('click', () => toggleMicCapture(false));
 $('micDeviceSelect').addEventListener('change', async () => {
+  appState.audio.micDeviceId = $('micDeviceSelect').value || '';
+  saveState();
   if (media.micStream) {
     media.micStream.getTracks().forEach((t) => t.stop());
     media.micStream = null;
-    await toggleMicCapture();
+    await toggleMicCapture(true);
   }
 });
+
+// Background Music (BGM) Player with IndexedDB storage + Auto-Ducking + Web Audio SFX Soundboard
+let bgmAudioEl = null;
+let bgmGainNode = null;
+let bgmPlayingId = null;
+
+function ensureBgmAudioNode() {
+  ensureAudioGraph();
+  if (!bgmAudioEl) {
+    bgmAudioEl = document.createElement('audio');
+    bgmAudioEl.crossOrigin = 'anonymous';
+    bgmAudioEl.loop = appState.audio.bgmLoop !== false;
+    const src = media.audioCtx.createMediaElementSource(bgmAudioEl);
+    bgmGainNode = media.audioCtx.createGain();
+    bgmGainNode.gain.value = (appState.audio.bgmVol ?? 45) / 100;
+    src.connect(bgmGainNode);
+    bgmGainNode.connect(media.audioCtx.destination); // local monitor
+    bgmGainNode.connect(media.audioDest);            // live stream + local recording!
+  }
+}
+
+// Smoothly duck background music when speaking above gate
+setInterval(() => {
+  if (!bgmGainNode || !media.audioCtx) return;
+  const baseVol = (appState.audio.bgmVol ?? 45) / 100;
+  const duck = appState.audio.ducking !== false && hasActiveMic() && smoothMicLevel > 0.08;
+  const target = duck ? baseVol * 0.25 : baseVol;
+  bgmGainNode.gain.setTargetAtTime(target, media.audioCtx.currentTime, 0.12);
+}, 120);
+
+async function renderBgmLibrary() {
+  const box = $('bgmLibraryList');
+  if (!box) return;
+  box.innerHTML = '';
+  try {
+    const all = await listVideoEntries();
+    const tracks = all.filter((x) => x.kind === 'audio' || (x.type || '').startsWith('audio/'));
+    if (!tracks.length) {
+      box.innerHTML = '<div class="muted tiny">No background music uploaded yet.</div>';
+      return;
+    }
+    for (const tr of tracks) {
+      const playing = bgmPlayingId === tr.id && bgmAudioEl && !bgmAudioEl.paused;
+      const el = document.createElement('div');
+      el.className = `dock-item ${playing ? 'active' : ''}`;
+      el.innerHTML = `
+        <div class="dock-item-main">
+          <span class="dock-item-title">${escapeHtml(tr.name)}</span>
+        </div>
+        <div class="dock-item-actions">
+          <button class="btn btn-xs ${playing ? 'btn-ghost' : 'btn-primary'}" data-play-bgm="${tr.id}">${playing ? 'Pause' : 'Play'}</button>
+          <button class="icon-btn" title="Delete" data-del-bgm="${tr.id}">${ICONS.trash}</button>
+        </div>
+      `;
+      box.appendChild(el);
+    }
+    box.querySelectorAll('[data-play-bgm]').forEach((b) => b.addEventListener('click', async () => {
+      ensureBgmAudioNode();
+      if (media.audioCtx.state === 'suspended') await media.audioCtx.resume().catch(() => {});
+      const id = b.dataset.playBgm;
+      if (bgmPlayingId === id && bgmAudioEl && !bgmAudioEl.paused) {
+        bgmAudioEl.pause();
+        renderBgmLibrary();
+        return;
+      }
+      if (bgmPlayingId !== id) {
+        const blob = await getVideoBlob(id);
+        if (!blob) return showToast('Audio file not found.', 'err');
+        if (bgmAudioEl.dataset.objUrl) URL.revokeObjectURL(bgmAudioEl.dataset.objUrl);
+        const url = URL.createObjectURL(blob);
+        bgmAudioEl.src = url;
+        bgmAudioEl.dataset.objUrl = url;
+        bgmPlayingId = id;
+      }
+      bgmAudioEl.loop = appState.audio.bgmLoop !== false;
+      bgmAudioEl.play().catch((err) => showToast(`Play failed: ${err.message}`, 'err'));
+      renderBgmLibrary();
+      showToast('Background music playing!', 'ok');
+    }));
+    box.querySelectorAll('[data-del-bgm]').forEach((b) => b.addEventListener('click', async () => {
+      if (bgmPlayingId === b.dataset.delBgm && bgmAudioEl) { bgmAudioEl.pause(); bgmPlayingId = null; }
+      await deleteVideoEntry(b.dataset.delBgm);
+      renderBgmLibrary();
+      showToast('Music track removed.', 'info');
+    }));
+  } catch (err) {
+    box.innerHTML = `<div class="muted tiny">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+$('bgmUploadInput').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const name = ($('bgmNameInput')?.value || '').trim();
+  try {
+    const entry = await saveVideoBlob(f, name || f.name);
+    if ($('bgmNameInput')) $('bgmNameInput').value = '';
+    await renderBgmLibrary();
+    showToast(`Saved track "${entry.name}"!`, 'ok');
+  } catch (err) {
+    showToast(`Upload failed: ${err.message}`, 'err');
+  }
+});
+$('bgmVolSlider').addEventListener('input', (e) => {
+  appState.audio.bgmVol = Number(e.target.value);
+  $('bgmVolVal').textContent = `${appState.audio.bgmVol}%`;
+  saveState();
+});
+$('bgmLoopCheck').addEventListener('change', (e) => {
+  appState.audio.bgmLoop = e.target.checked;
+  if (bgmAudioEl) bgmAudioEl.loop = appState.audio.bgmLoop;
+  saveState();
+});
+$('audioDuckToggle').addEventListener('change', (e) => {
+  appState.audio.ducking = e.target.checked;
+  saveState();
+});
+$('bgmStopBtn').addEventListener('click', () => {
+  if (bgmAudioEl) { bgmAudioEl.pause(); bgmAudioEl.currentTime = 0; }
+  bgmPlayingId = null;
+  renderBgmLibrary();
+});
+
+// Synthesized Web Audio Soundboard / SFX (zero external downloads, mixed into live stream!)
+const SFX_PADS = [
+  { id: 'ding', label: 'Ding' },
+  { id: 'beep', label: 'Beep' },
+  { id: 'alert', label: 'Alert Chime' },
+  { id: 'whoosh', label: 'Whoosh' },
+  { id: 'airhorn', label: 'Airhorn' },
+  { id: 'applause', label: 'Clap Burst' },
+];
+function playSfx(id) {
+  ensureAudioGraph();
+  if (media.audioCtx.state === 'suspended') media.audioCtx.resume().catch(() => {});
+  const ac = media.audioCtx;
+  const now = ac.currentTime;
+  const out = ac.createGain();
+  out.gain.value = 0.45;
+  out.connect(ac.destination);
+  out.connect(media.audioDest);
+
+  if (id === 'ding') {
+    const o = ac.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(1046, now);
+    const g = ac.createGain(); g.gain.setValueAtTime(0.8, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    o.connect(g); g.connect(out); o.start(now); o.stop(now + 0.9);
+  } else if (id === 'beep') {
+    const o = ac.createOscillator(); o.type = 'square'; o.frequency.setValueAtTime(880, now);
+    const g = ac.createGain(); g.gain.setValueAtTime(0.25, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    o.connect(g); g.connect(out); o.start(now); o.stop(now + 0.2);
+  } else if (id === 'alert') {
+    [523, 659, 784].forEach((f, idx) => {
+      const o = ac.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(f, now + idx * 0.11);
+      const g = ac.createGain(); g.gain.setValueAtTime(0.4, now + idx * 0.11); g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.35);
+      o.connect(g); g.connect(out); o.start(now + idx * 0.11); o.stop(now + idx * 0.11 + 0.36);
+    });
+  } else if (id === 'airhorn') {
+    [350, 355, 440, 520].forEach((f) => {
+      const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f, now);
+      const g = ac.createGain(); g.gain.setValueAtTime(0.16, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+      o.connect(g); g.connect(out); o.start(now); o.stop(now + 0.76);
+    });
+  } else {
+    // Noise-based whoosh / clap burst
+    const dur = id === 'whoosh' ? 0.45 : 0.6;
+    const buf = ac.createBuffer(1, Math.floor(ac.sampleRate * dur), ac.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const src = ac.createBufferSource(); src.buffer = buf;
+    const filt = ac.createBiquadFilter(); filt.type = 'bandpass';
+    filt.frequency.setValueAtTime(id === 'whoosh' ? 300 : 1200, now);
+    if (id === 'whoosh') filt.frequency.exponentialRampToValueAtTime(2200, now + dur);
+    const g = ac.createGain(); g.gain.setValueAtTime(0.6, now); g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(filt); filt.connect(g); g.connect(out); src.start(now);
+  }
+}
+function renderSfxPads() {
+  const grid = $('sfxPadsGrid');
+  if (!grid || grid.childElementCount) return;
+  SFX_PADS.forEach((pad) => {
+    const b = document.createElement('button');
+    b.className = 'preset-card';
+    b.innerHTML = `<strong>${escapeHtml(pad.label)}</strong>`;
+    b.addEventListener('click', () => playSfx(pad.id));
+    grid.appendChild(b);
+  });
+}
 function applyAudioUi() {
   $('micVolSlider').value = appState.audio.micVol;
   $('screenVolSlider').value = appState.audio.screenVol;
@@ -3869,9 +4115,23 @@ function refreshAllUi() {
   renderStats();
   renderLogs();
   renderVideoLibrary();
+  renderBgmLibrary();
+  renderSfxPads();
   renderFxControls();
+  if ($('bgmVolSlider')) {
+    $('bgmVolSlider').value = appState.audio.bgmVol ?? 45;
+    $('bgmVolVal').textContent = `${appState.audio.bgmVol ?? 45}%`;
+  }
+  if ($('bgmLoopCheck')) $('bgmLoopCheck').checked = appState.audio.bgmLoop !== false;
+  if ($('audioDuckToggle')) $('audioDuckToggle').checked = appState.audio.ducking !== false;
   updateStudioModeUi();
   refreshMicDevices();
+  // Auto-restore microphone if it was ON before refresh and browser already granted permission
+  if (appState.audio.micWanted && !media.micStream && navigator.permissions?.query) {
+    navigator.permissions.query({ name: 'microphone' }).then((res) => {
+      if (res.state === 'granted') toggleMicCapture(true);
+    }).catch(() => {});
+  }
   if (appState.chatUrl && $('chatUrlInput')) {
     $('chatUrlInput').value = appState.chatUrl;
   }
