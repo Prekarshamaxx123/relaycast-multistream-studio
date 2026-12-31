@@ -182,6 +182,7 @@ function createDefaultState() {
       qr: { enabled: false, url: 'https://youtube.com', label: 'Scan to Follow', size: 112 },
     },
     meta: { title: '', category: '', tags: '' },
+    schedules: [], // [{ id, title, startAt, sceneId, action: 'notify'|'scene'|'golive', warned5: false, triggered: false }]
     hotkeys: { panic: 'p', brb: 'b', mic: 'm', alert: 'a', goalPlus: 'g', replay: 'r', draw: 'd' },
     slotMedia: { intro: '', break: '', ending: '', failover: '' }, // IndexedDB media IDs per slot
     fx: { active: [], intensity: 60 },
@@ -5153,6 +5154,7 @@ function exportFullBackup() {
     qualityMode: appState.qualityMode, streamMode: appState.streamMode,
     showWidgetFrames: appState.showWidgetFrames, failover: appState.failover,
     transitionStyle: appState.transitionStyle, autoRecordOnLive: appState.autoRecordOnLive,
+    schedules: appState.schedules || [],
     slotMedia: appState.slotMedia, chatUrl: appState.chatUrl, stats: appState.stats,
     fx: appState.fx, defaultLayoutOverrides: appState.defaultLayoutOverrides, customLayouts: appState.customLayouts,
     destinations: includeKeys ? appState.destinations : appState.destinations.map(({ key, ...rest }) => ({ ...rest, key: '' })),
@@ -5222,6 +5224,7 @@ function importAnyBackupOrObs(data) {
     if (data.failover) appState.failover = { ...appState.failover, ...data.failover };
     if (data.transitionStyle) appState.transitionStyle = data.transitionStyle;
     if (typeof data.autoRecordOnLive === 'boolean') appState.autoRecordOnLive = data.autoRecordOnLive;
+    if (Array.isArray(data.schedules)) appState.schedules = data.schedules;
     if (data.slotMedia) appState.slotMedia = { ...appState.slotMedia, ...data.slotMedia };
     if (data.fx) appState.fx = { ...appState.fx, ...data.fx };
     if (data.defaultLayoutOverrides) appState.defaultLayoutOverrides = data.defaultLayoutOverrides;
@@ -5852,6 +5855,7 @@ if ($('exportZipBundleBtn')) {
         transitionStyle: appState.transitionStyle, autoRecordOnLive: appState.autoRecordOnLive,
         slotMedia: appState.slotMedia, chatUrl: appState.chatUrl, stats: appState.stats,
         fx: appState.fx, defaultLayoutOverrides: appState.defaultLayoutOverrides, customLayouts: appState.customLayouts,
+        schedules: appState.schedules || [],
         destinations: includeKeys ? appState.destinations : appState.destinations.map(({ key, ...rest }) => ({ ...rest, key: '' })),
       };
       const entries = await listVideoEntries();
@@ -6365,4 +6369,145 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   syncProPills();
   ['ovGoalEnabled', 'ovPollEnabled', 'ovRotEnabled', 'ovQrEnabled'].forEach((id) => $(id)?.addEventListener('change', syncProPills));
   ['toggleCaptionsBtn', 'toggleDrawModeBtn', 'toggleVerticalBtn'].forEach((id) => $(id)?.addEventListener('click', () => setTimeout(syncProPills, 60)));
+
+  // === SCHEDULED STREAMS MANAGER ===
+  if (!Array.isArray(appState.schedules)) appState.schedules = [];
+  const refreshSchedScenes = () => {
+    const sel = $('schedSceneSelect');
+    if (!sel) return;
+    sel.innerHTML = appState.scenes.map((sc) => `<option value="${escapeHtml(sc.id)}">${escapeHtml(sc.name)}</option>`).join('');
+  };
+  const renderSchedules = () => {
+    const list = $('schedList');
+    const pill = $('pillSched');
+    if (pill) {
+      pill.textContent = String(appState.schedules.length);
+      pill.classList.toggle('on', appState.schedules.length > 0);
+    }
+    if (!list) return;
+    if (!appState.schedules.length) {
+      list.innerHTML = '<div class="muted tiny" style="text-align:center;padding:6px 0;">No upcoming streams scheduled.</div>';
+      return;
+    }
+    const sorted = [...appState.schedules].sort((a, b) => a.startAt - b.startAt);
+    list.innerHTML = '';
+    sorted.forEach((item) => {
+      const cd = window.RelayCastSchedule ? window.RelayCastSchedule.formatCountdown(item.startAt) : { done: false, label: '--' };
+      const scName = appState.scenes.find((s) => s.id === item.sceneId)?.name || 'Main Live';
+      const el = document.createElement('div');
+      el.className = `sched-item ${cd.done ? 'due' : ''}`;
+      el.innerHTML = `
+        <div class="sched-top"><strong>${escapeHtml(item.title)}</strong><span class="sched-cd">${escapeHtml(cd.label)}</span></div>
+        <div class="sched-meta">${escapeHtml(new Date(item.startAt).toLocaleString())} • ${escapeHtml(scName)} • ${escapeHtml(item.action)}</div>
+        <div class="sched-actions">
+          <button class="btn btn-xs btn-primary" data-sch-cd="${item.id}" style="flex:1;">Set Timer</button>
+          <button class="btn btn-xs btn-ghost" data-sch-load="${item.id}">Load</button>
+          <button class="btn btn-xs btn-danger-ghost" data-sch-del="${item.id}">Del</button>
+        </div>`;
+      list.appendChild(el);
+    });
+    list.querySelectorAll('[data-sch-del]').forEach((b) => b.addEventListener('click', () => {
+      appState.schedules = appState.schedules.filter((x) => x.id !== b.dataset.schDel);
+      saveState(); renderSchedules(); showToast('Schedule removed.', 'info');
+    }));
+    list.querySelectorAll('[data-sch-load]').forEach((b) => b.addEventListener('click', () => {
+      const it = appState.schedules.find((x) => x.id === b.dataset.schLoad);
+      if (!it) return;
+      appState.meta.title = it.title;
+      if ($('metaTitleInput')) $('metaTitleInput').value = it.title;
+      if (it.sceneId && appState.scenes.some((s) => s.id === it.sceneId)) {
+        appState.activeSceneId = it.sceneId;
+        renderScenes(); renderSources();
+      }
+      saveState(); showToast(`Loaded "${it.title}" into Studio!`, 'ok');
+    }));
+    list.querySelectorAll('[data-sch-cd]').forEach((b) => b.addEventListener('click', () => {
+      const it = appState.schedules.find((x) => x.id === b.dataset.schCd);
+      if (!it) return;
+      const remSec = Math.max(10, Math.floor((it.startAt - Date.now()) / 1000));
+      let cdSrc = activeScene()?.sources.find((s) => s.type === 'countdown');
+      if (!cdSrc) {
+        cdSrc = createSourceByType('countdown', { name: `Countdown: ${it.title.slice(0, 18)}` });
+        activeScene()?.sources.push(cdSrc);
+      }
+      cdSrc.props.remainingSec = remSec;
+      cdSrc.props.targetTime = Date.now() + remSec * 1000;
+      cdSrc.props.running = true;
+      cdSrc.props.format = remSec >= 3600 ? 'hms' : 'ms';
+      cdSrc.props.prefix = 'Starting in ';
+      cdSrc.visible = true;
+      saveState(); renderSources();
+      showToast(`Live countdown set for "${it.title}"!`, 'ok');
+    }));
+  };
+  refreshSchedScenes();
+  if ($('schedDateInput') && window.RelayCastSchedule) {
+    $('schedDateInput').value = window.RelayCastSchedule.defaultStartLocalValue(2);
+  }
+  $('schedAddBtn')?.addEventListener('click', () => {
+    const title = ($('schedTitleInput')?.value || '').trim();
+    const dtVal = $('schedDateInput')?.value;
+    if (!title) return showToast('Enter a stream title first.', 'warn');
+    if (!dtVal) return showToast('Pick a future date & time.', 'warn');
+    const startAt = new Date(dtVal).getTime();
+    if (!Number.isFinite(startAt)) return showToast('Invalid date & time.', 'err');
+    appState.schedules.push({
+      id: uid('sch'),
+      title,
+      startAt,
+      sceneId: $('schedSceneSelect')?.value || appState.activeSceneId,
+      action: $('schedActionSelect')?.value || 'notify',
+      warned5: false,
+      triggered: false,
+    });
+    if ($('schedTitleInput')) $('schedTitleInput').value = '';
+    saveState(); renderSchedules();
+    showToast(`Scheduled "${title}"!`, 'ok');
+  });
+  $('schedNotifyBtn')?.addEventListener('click', async () => {
+    if (!window.RelayCastSchedule) return;
+    const perm = await window.RelayCastSchedule.requestNotifyPermission();
+    showToast(perm === 'granted' ? 'Desktop reminders enabled!' : `Notification status: ${perm}`, perm === 'granted' ? 'ok' : 'warn');
+  });
+  renderSchedules();
+  // Tick countdowns every 1s & execute scheduled reminders / scene switch / auto go-live
+  setInterval(() => {
+    if (!appState.schedules?.length) return;
+    const now = Date.now();
+    let changed = false;
+    for (const it of appState.schedules) {
+      const rem = it.startAt - now;
+      if (!it.warned5 && rem > 0 && rem <= 5 * 60 * 1000) {
+        it.warned5 = true; changed = true;
+        showToast(`Starting in 5 min: ${it.title}`, 'info');
+        window.RelayCastSchedule?.maybeNotify('RelayCast Reminder', `"${it.title}" starts in 5 minutes!`);
+      }
+      if (!it.triggered && rem <= 0) {
+        it.triggered = true; changed = true;
+        window.RelayCastSchedule?.maybeNotify('RelayCast Live Time!', `It's time for "${it.title}"!`);
+        if (it.action === 'scene' && it.sceneId && appState.scenes.some((s) => s.id === it.sceneId)) {
+          appState.activeSceneId = it.sceneId; appState.programSceneId = it.sceneId;
+          renderScenes(); renderSources();
+          showToast(`Scheduled: switched to "${it.title}" scene!`, 'ok');
+        } else if (it.action === 'golive' && !live.active) {
+          if (it.sceneId && appState.scenes.some((s) => s.id === it.sceneId)) {
+            appState.activeSceneId = it.sceneId; appState.programSceneId = it.sceneId;
+            renderScenes(); renderSources();
+          }
+          if (appState.vps.connected && appState.destinations.some((d) => d.enabled)) {
+            goLive();
+          } else {
+            showToast(`Scheduled "${it.title}" is due! Connect VPS & enable a platform to Go Live.`, 'warn');
+          }
+        } else {
+          showToast(`Scheduled stream DUE NOW: "${it.title}"!`, 'ok');
+        }
+        try { if (typeof playSfx === 'function') playSfx('ding'); } catch (_) {}
+      }
+    }
+    if (changed) saveState();
+    if ($('cat-pro')?.classList.contains('active') && !$('proSub-prep')?.classList.contains('hidden')) {
+      renderSchedules();
+    }
+  }, 1000);
 })();
