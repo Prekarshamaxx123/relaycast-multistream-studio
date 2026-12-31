@@ -160,6 +160,9 @@ function createDefaultState() {
     streamMode: 'browser',
     showWidgetFrames: true,
     layoutLocked: false,
+    studioMode: false,
+    programSceneId: 'scene_main',
+    chatUrl: '',
     failover: { mode: 'animated', text: 'Reconnecting... Please wait', timeoutSec: 6 },
     stats: { totalLiveSec: 0, lastSessionSec: 0, history: [] },
     logs: [],
@@ -199,6 +202,9 @@ let currentFailoverCount = 0;
 let showSafeGrid = false;
 let snapGuideX = false;
 let snapGuideY = false;
+let pinnedMessage = null; // { author, text }
+let transitionAlpha = 1;
+let transitionFromSceneId = null;
 let smoothMicLevel = 0;
 let micFreqData = null;
 
@@ -627,6 +633,8 @@ const live = {
 const $ = (id) => document.getElementById(id);
 const canvas = $('stageCanvas');
 const ctx = canvas.getContext('2d');
+const programCanvas = $('programCanvas');
+const pCtx = programCanvas ? programCanvas.getContext('2d') : null;
 
 // Utilities
 function escapeHtml(s) {
@@ -1217,8 +1225,117 @@ function renderStage() {
       }
     }
   }
+  if (pinnedMessage && pinnedMessage.text) {
+    drawPinnedCard(ctx, pinnedMessage);
+  }
   ctx.restore();
+
+  // Render PROGRAM monitor independently when Studio Mode is ON
+  if (appState.studioMode && pCtx) {
+    const psx = programCanvas.width / BASE_W, psy = programCanvas.height / BASE_H;
+    pCtx.save();
+    pCtx.scale(psx, psy);
+    pCtx.fillStyle = '#070a10';
+    pCtx.fillRect(0, 0, BASE_W, BASE_H);
+
+    // Swap main ctx reference briefly via helper drawSceneToCtx
+    const progScene = appState.scenes.find((s) => s.id === appState.programSceneId) || activeScene();
+    const prevScene = transitionFromSceneId ? appState.scenes.find((s) => s.id === transitionFromSceneId) : null;
+    if (prevScene && transitionAlpha < 1) {
+      renderSceneInto(pCtx, programCanvas, prevScene, true);
+      pCtx.save();
+      pCtx.globalAlpha = transitionAlpha;
+      if (progScene) renderSceneInto(pCtx, programCanvas, progScene, true);
+      pCtx.restore();
+      transitionAlpha = Math.min(1, transitionAlpha + 0.06);
+      if (transitionAlpha >= 1) transitionFromSceneId = null;
+    } else if (progScene) {
+      renderSceneInto(pCtx, programCanvas, progScene, true);
+    }
+
+    if (live.active) {
+      pCtx.fillStyle = '#ef4444';
+      pCtx.fillRect(BASE_W - 108, 20, 86, 30);
+      pCtx.fillStyle = '#fff';
+      pCtx.font = '700 15px Inter, system-ui, sans-serif';
+      pCtx.fillText('LIVE', BASE_W - 82, 40);
+    }
+    if (pinnedMessage && pinnedMessage.text) drawPinnedCard(pCtx, pinnedMessage);
+    pCtx.restore();
+  }
+
   requestAnimationFrame(renderStage);
+}
+
+function drawPinnedCard(targetCtx, msg) {
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#6366f1';
+  const bx = 32, by = 84, bw = Math.min(540, BASE_W - 64), bh = 82;
+  targetCtx.save();
+  targetCtx.fillStyle = 'rgba(11, 14, 20, 0.9)';
+  targetCtx.fillRect(bx, by, bw, bh);
+  targetCtx.fillStyle = accent;
+  targetCtx.fillRect(bx, by, 6, bh);
+  targetCtx.fillStyle = '#a5b4fc';
+  targetCtx.font = '700 16px Inter, system-ui, sans-serif';
+  targetCtx.fillText(msg.author || 'Viewer', bx + 20, by + 28, bw - 34);
+  targetCtx.fillStyle = '#f8fafc';
+  targetCtx.font = '500 20px Inter, system-ui, sans-serif';
+  targetCtx.fillText(msg.text || '', bx + 20, by + 58, bw - 34);
+  targetCtx.restore();
+}
+
+function renderSceneInto(targetCtx, targetCanvas, scene, isExport) {
+  const savedCtx = ctx;
+  void targetCanvas;
+  // Render sources using a small scoped swap via global canvas context?
+  // Instead, copy stageCanvas if same scene, or safely render onto offscreen buffer:
+  if (scene.id === activeScene()?.id && !dragState && !previewFailover) {
+    targetCtx.drawImage(canvas, 0, 0, BASE_W, BASE_H);
+    return;
+  }
+  const prevCanvas = document.createElement('canvas');
+  prevCanvas.width = BASE_W;
+  prevCanvas.height = BASE_H;
+  const off = prevCanvas.getContext('2d');
+  // Re-draw lightweight layers for non-active program scene
+  for (const s of scene.sources) {
+    if (!s.visible) continue;
+    const p = s.props || {};
+    off.save();
+    off.globalAlpha = Math.max(0, Math.min(1, (s.opacity ?? 100) / 100));
+    if (s.type === 'color') { off.fillStyle = p.color || '#0f172a'; off.fillRect(s.x, s.y, s.w, s.h); }
+    else if (s.type === 'screen' && media.screenStream && media.screenVideo.readyState >= 2) off.drawImage(media.screenVideo, s.x, s.y, s.w, s.h);
+    else if (s.type === 'camera' && media.camStream && media.camVideo.readyState >= 2) off.drawImage(media.camVideo, s.x, s.y, s.w, s.h);
+    else if (s.type === 'video') {
+      const v = getVideoPlayer(s);
+      if (v && v.readyState >= 2 && v.videoWidth > 0) off.drawImage(v, s.x, s.y, s.w, s.h);
+    } else if (s.type === 'image') {
+      const img = getImage(p.src);
+      if (img && img.complete && img.naturalWidth > 0) off.drawImage(img, s.x, s.y, s.w, s.h);
+    } else if (s.type === 'text') {
+      if (p.bgColor && p.bgColor !== 'transparent') { off.fillStyle = p.bgColor; off.fillRect(s.x, s.y, s.w, s.h); }
+      off.fillStyle = p.color || '#f8fafc';
+      off.font = `${p.bold === false ? '500' : '700'} ${Number(p.fontSize) || 40}px Inter, system-ui, sans-serif`;
+      off.textAlign = 'center'; off.textBaseline = 'middle';
+      off.fillText(p.text || '', s.x + s.w / 2, s.y + s.h / 2, s.w - 16);
+    } else if (s.type === 'title') {
+      off.fillStyle = p.bgColor || 'rgba(11,14,20,0.85)'; off.fillRect(s.x, s.y, s.w, s.h);
+      off.fillStyle = p.accent || '#6366f1'; off.fillRect(s.x, s.y, 7, s.h);
+      off.fillStyle = p.color || '#f8fafc'; off.font = `700 ${Number(p.titleSize) || 30}px Inter, system-ui, sans-serif`;
+      off.textBaseline = 'middle'; off.fillText(p.title || '', s.x + 22, s.y + s.h * 0.42, s.w - 34);
+    } else if (s.type === 'ticker') {
+      off.fillStyle = p.bgColor || 'rgba(11,14,20,0.92)'; off.fillRect(s.x, s.y, s.w, s.h);
+      off.fillStyle = p.color || '#f1f5f9'; off.font = `500 ${Number(p.fontSize) || 20}px Inter, system-ui, sans-serif`;
+      off.textBaseline = 'middle'; off.fillText(p.text || '', s.x + 16, s.y + s.h / 2, s.w - 32);
+    } else if (s.type === 'lowerthird' && (p.title || p.subtitle)) {
+      off.fillStyle = 'rgba(11,14,20,0.84)'; off.fillRect(s.x + 28, s.y + 12, Math.min(s.w - 56, 560), 66);
+      off.fillStyle = p.accent || '#6366f1'; off.fillRect(s.x + 28, s.y + 12, 6, 66);
+      off.fillStyle = '#f8fafc'; off.font = '700 24px Inter, system-ui, sans-serif'; off.fillText(p.title || '', s.x + 48, s.y + 42);
+    }
+    off.restore();
+  }
+  void savedCtx; void isExport;
+  targetCtx.drawImage(prevCanvas, 0, 0, BASE_W, BASE_H);
 }
 
 function renderFailoverPreview() {
@@ -1565,6 +1682,69 @@ $('toggleWidgetPreviewBtn').addEventListener('click', () => {
   $('toggleWidgetPreviewBtn').textContent = `Widgets: ${appState.showWidgetFrames ? 'On' : 'Off'}`;
   saveState();
 });
+function updateStudioModeUi() {
+  const on = !!appState.studioMode;
+  $('toggleStudioModeBtn').classList.toggle('on', on);
+  $('toggleStudioModeBtn').textContent = on ? 'Studio Mode: On' : 'Studio Mode';
+  $('stageFrame').classList.toggle('dual', on);
+  $('transitionCol').classList.toggle('hidden', !on);
+  $('programWrap').classList.toggle('hidden', !on);
+}
+
+$('toggleStudioModeBtn').addEventListener('click', () => {
+  appState.studioMode = !appState.studioMode;
+  if (appState.studioMode && !appState.scenes.some((s) => s.id === appState.programSceneId)) {
+    appState.programSceneId = appState.activeSceneId;
+  }
+  saveState();
+  updateStudioModeUi();
+  showToast(appState.studioMode ? 'Studio Mode ON (Preview / Program)' : 'Studio Mode OFF', 'info');
+});
+
+$('transitionBtn').addEventListener('click', () => {
+  const nextId = appState.activeSceneId;
+  const style = $('transitionTypeSelect').value;
+  if (style === 'fade' && appState.programSceneId !== nextId) {
+    transitionFromSceneId = appState.programSceneId;
+    transitionAlpha = 0;
+  } else {
+    transitionFromSceneId = null;
+    transitionAlpha = 1;
+  }
+  appState.programSceneId = nextId;
+  saveState();
+  showToast(`Transitioned to "${activeScene()?.name || 'Scene'}" (${style.toUpperCase()})`, 'ok');
+});
+
+$('loadChatBtn').addEventListener('click', () => {
+  const raw = $('chatUrlInput').value.trim();
+  if (!isSafeHttpUrl(raw)) return showToast('Enter a valid https:// chat URL.', 'warn');
+  appState.chatUrl = raw;
+  saveState();
+  $('chatIframe').src = raw;
+  $('chatIframe').classList.remove('hidden');
+  $('chatEmptyHint').classList.add('hidden');
+  showToast('Live chat loaded!', 'ok');
+});
+
+$('popoutChatBtn').addEventListener('click', () => {
+  const raw = $('chatUrlInput').value.trim() || appState.chatUrl;
+  if (!isSafeHttpUrl(raw)) return showToast('Enter a valid https:// chat URL first.', 'warn');
+  window.open(raw, 'relaycast_chat_popout', 'width=420,height=680,noopener,noreferrer');
+});
+
+$('pinShowBtn').addEventListener('click', () => {
+  const text = $('pinMessageInput').value.trim();
+  if (!text) return showToast('Type or paste a message to pin.', 'warn');
+  pinnedMessage = { author: $('pinAuthorInput').value.trim() || 'Viewer', text: text.slice(0, 90) };
+  showToast('Message pinned on stream!', 'ok');
+});
+
+$('pinHideBtn').addEventListener('click', () => {
+  pinnedMessage = null;
+  showToast('Pinned message hidden.', 'info');
+});
+
 $('toggleLayoutLockBtn').addEventListener('click', () => {
   appState.layoutLocked = !appState.layoutLocked;
   saveState();
@@ -2359,8 +2539,9 @@ function pickMimeType() {
 function startRecorderOnWs(mime) {
   if (live.recorder) { try { live.recorder.stop(); } catch (_) {} live.recorder = null; }
   const p = currentProfile();
-  canvas.width = p.width; canvas.height = p.height;
-  const tracks = [...canvas.captureStream(p.fps).getVideoTracks()];
+  const captureTarget = (appState.studioMode && programCanvas) ? programCanvas : canvas;
+  captureTarget.width = p.width; captureTarget.height = p.height;
+  const tracks = [...captureTarget.captureStream(p.fps).getVideoTracks()];
   if (media.audioDest?.stream.getAudioTracks().length) media.audioDest.stream.getAudioTracks().forEach((t) => tracks.push(t));
   const opts = { videoBitsPerSecond: p.videoBps, audioBitsPerSecond: p.audioBps }; if (mime) opts.mimeType = mime;
   const rec = new MediaRecorder(new MediaStream(tracks), opts);
@@ -2509,6 +2690,10 @@ function refreshAllUi() {
   renderStats();
   renderLogs();
   renderVideoLibrary();
+  updateStudioModeUi();
+  if (appState.chatUrl && $('chatUrlInput')) {
+    $('chatUrlInput').value = appState.chatUrl;
+  }
 }
 refreshAllUi();
 
