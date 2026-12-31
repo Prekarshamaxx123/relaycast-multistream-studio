@@ -493,7 +493,8 @@
       const key = normPath(k);
       if (!key || !info) continue;
       const mime = getMime(key, info);
-      const isText = /^(?:text\/|application\/(?:javascript|json|xml)|image\/svg\+xml)/i.test(mime);
+      const isText = /\.(?:html?|css|m?js|cjs|json|svg|xml|txt)$/i.test(key)
+        || /^(?:text\/|application\/(?:(?:x-)?javascript|ecmascript|json|xml)|image\/svg\+xml)/i.test(mime);
       let dataUrl = info.dataUrl || '';
       let text = typeof info.text === 'string' ? info.text : '';
       if (!dataUrl && text) {
@@ -578,9 +579,11 @@
           replacement.setAttribute('src', buildModuleDataUrl(key, fileMap, moduleUrlCache));
         } else {
           // Inline classic JS preserves exact synchronous execution order;
-          // if original script had defer, delay execution until DOMContentLoaded so DOM elements exist.
+          // decode dataUrl fallback in case an older saved bundle lacked .text (e.g. application/x-javascript).
+          const rawJs = asset.text || (asset.dataUrl ? dataUrlToText(asset.dataUrl) : '');
+          // If original script had defer, delay execution until DOMContentLoaded so DOM elements exist.
           const isDefer = sc.hasAttribute('defer');
-          const safeCode = asset.text.replace(/<\/script/gi, '<\\/script');
+          const safeCode = rawJs.replace(/<\/script/gi, '<\\/script');
           if (isDefer) {
             replacement.removeAttribute('defer');
             replacement.textContent = `(function(){var __run=function(){\n${safeCode}\n};if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',__run);}else{__run();}})();`;
