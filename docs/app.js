@@ -7170,18 +7170,54 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     $('drawClearBtn')?.addEventListener('click', () => { window.RelayCastOverlays.clearStrokes(); showToast('Canvas drawings cleared.', 'info'); });
   }
 
-  // 7. PANIC BUTTON (Mute ALL + Black/BRB)
+  // 7. PANIC BUTTON (Toggle ON/OFF: Mute ALL + Black/BRB, click again to restore exact previous state)
+  let panicActive = false;
+  let panicSnapshot = null;
+  function syncPanicBtnUi() {
+    const btn = $('panicBtn');
+    if (!btn) return;
+    btn.textContent = panicActive ? 'PANIC ON — Click to Turn OFF & Resume' : 'PANIC: Mute All & Hide';
+    btn.classList.toggle('btn-danger', !panicActive);
+    btn.classList.toggle('btn-primary', panicActive);
+    btn.setAttribute('aria-pressed', panicActive ? 'true' : 'false');
+  }
   if ($('panicBtn')) {
     $('panicBtn').addEventListener('click', () => {
-      appState.audio.micMuted = true;
-      appState.audio.screenMuted = true;
-      if (media.bgmAudio) media.bgmAudio.pause();
-      previewFailover = true;
-      if (live.active && appState.vps.connected) {
-        vpsFetch('/api/failover/manual', { method: 'POST', body: JSON.stringify({ active: true, mode: 'black', text: 'Be Right Back' }) }).catch(() => {});
+      if (!panicActive) {
+        panicSnapshot = {
+          micMuted: !!appState.audio.micMuted,
+          screenMuted: !!appState.audio.screenMuted,
+          bgmPlaying: !!(media.bgmAudio && !media.bgmAudio.paused),
+          prevFailover: !!previewFailover,
+        };
+        panicActive = true;
+        appState.audio.micMuted = true;
+        appState.audio.screenMuted = true;
+        if (media.bgmAudio) media.bgmAudio.pause();
+        previewFailover = true;
+        if (live.active && appState.vps.connected) {
+          vpsFetch('/api/failover/manual', { method: 'POST', body: JSON.stringify({ active: true, mode: 'black', text: 'Be Right Back' }) }).catch(() => {});
+        }
+        applyAudioUi();
+        updateLiveHud();
+        syncPanicBtnUi();
+        showToast('PANIC ON: All audio muted & screen hidden! Click again to turn OFF.', 'warn');
+      } else {
+        panicActive = false;
+        const snap = panicSnapshot || { micMuted: false, screenMuted: false, bgmPlaying: false, prevFailover: false };
+        panicSnapshot = null;
+        appState.audio.micMuted = snap.micMuted;
+        appState.audio.screenMuted = snap.screenMuted;
+        if (snap.bgmPlaying && media.bgmAudio) media.bgmAudio.play().catch(() => {});
+        previewFailover = snap.prevFailover;
+        if (live.active && appState.vps.connected) {
+          vpsFetch('/api/failover/manual', { method: 'POST', body: JSON.stringify({ active: false }) }).catch(() => {});
+        }
+        applyAudioUi();
+        updateLiveHud();
+        syncPanicBtnUi();
+        showToast('PANIC OFF: Audio & screen restored!', 'ok');
       }
-      updateLiveHud();
-      showToast('PANIC ACTIVE: All audio muted & screen hidden!', 'warn');
     });
   }
 
