@@ -3040,6 +3040,22 @@ function renderStage() {
   ctx.fillStyle = '#070a10';
   ctx.fillRect(0, 0, BASE_W, BASE_H);
   tickerOffset += 1.4;
+  const scForLayers = !previewFailover && !previewTemplateScene ? activeScene() : null;
+  let firstIframeIdx = -1;
+  if (scForLayers && !live.active) {
+    for (let i = 0; i < scForLayers.sources.length; i++) {
+      const s = scForLayers.sources[i];
+      if (!s.visible || (s.type !== 'website' && s.type !== 'widget') || websiteTabStreams.has(s.id)) continue;
+      const p = s.props || {};
+      const hasLocal = !!p.localHtmlId && localHtmlCache.has(p.localHtmlId);
+      const hasWeb = s.type === 'website' && !!p.url && isSafeHttpUrl(p.url);
+      if (hasLocal || hasWeb) { firstIframeIdx = i; break; }
+    }
+  }
+  const overlayCanvas = $('stageOverlayCanvas');
+  const overlayCtx = overlayCanvas ? overlayCanvas.getContext('2d') : null;
+  if (overlayCtx) overlayCtx.clearRect(0, 0, BASE_W, BASE_H);
+
   if (previewFailover) {
     renderFailoverPreview();
   } else if (previewTemplateScene) {
@@ -3052,9 +3068,12 @@ function renderStage() {
     ctx.textAlign = 'center';
     ctx.fillText(`TEMPLATE PREVIEW: ${previewTemplateScene.name}`, BASE_W / 2, 38);
     ctx.restore();
-  } else {
-    const sc = activeScene();
-    if (sc) for (const s of sc.sources) renderSource(s, live.active);
+  } else if (scForLayers) {
+    for (let i = 0; i < scForLayers.sources.length; i++) {
+      const s = scForLayers.sources[i];
+      if (!live.active && overlayCtx && firstIframeIdx >= 0 && i > firstIframeIdx) continue;
+      renderSource(s, live.active);
+    }
   }
   if (live.active) {
     ctx.fillStyle = '#ef4444';
@@ -3130,6 +3149,35 @@ function renderStage() {
   }
   renderLiveFx(ctx);
   ctx.restore();
+
+  // Render canvas sources that sit ABOVE any visible website/widget iframe onto stageOverlayCanvas
+  // so source layer order (↑ / ↓) works visually across BOTH canvas sources and HTML/URL iframes.
+  if (!live.active && !previewFailover && !previewTemplateScene && scForLayers && overlayCtx && firstIframeIdx >= 0) {
+    const baseCtx = ctx;
+    try {
+      ctx = overlayCtx;
+      for (let i = firstIframeIdx + 1; i < scForLayers.sources.length; i++) {
+        const s = scForLayers.sources[i];
+        if (!s.visible || s.type === 'website' || s.type === 'widget') continue;
+        renderSource(s, false);
+      }
+      const sel = selectedSource();
+      if (sel && sel.visible && sel.type !== 'website' && sel.type !== 'widget') {
+        const selIdx = scForLayers.sources.indexOf(sel);
+        if (selIdx > firstIframeIdx) {
+          ctx.strokeStyle = (appState.layoutLocked || sel.locked) ? '#f59e0b' : '#38bdf8';
+          ctx.lineWidth = 2.5;
+          ctx.strokeRect(sel.x, sel.y, sel.w, sel.h);
+          if (!appState.layoutLocked && !sel.locked) {
+            ctx.fillStyle = '#38bdf8';
+            ctx.fillRect(sel.x + sel.w - 14, sel.y + sel.h - 14, 14, 14);
+          }
+        }
+      }
+    } finally {
+      ctx = baseCtx;
+    }
+  }
   syncWebsiteIframes();
 
   // Render PROGRAM monitor independently when Studio Mode is ON
@@ -6672,7 +6720,8 @@ function syncWebsiteIframes() {
   const activeIds = new Set();
   const showIframes = !previewFailover && sc;
   if (showIframes) {
-    for (const s of sc.sources) {
+    for (let srcIdx = 0; srcIdx < sc.sources.length; srcIdx++) {
+      const s = sc.sources[srcIdx];
       if ((s.type !== 'website' && s.type !== 'widget') || !s.visible) continue;
       const p = s.props || {};
       if (websiteTabStreams.has(s.id)) continue;
@@ -6750,6 +6799,7 @@ function syncWebsiteIframes() {
         websiteFrameEls.set(s.id, entry);
       }
       const wrap = entry.wrap;
+      wrap.style.zIndex = String(10 + srcIdx);
       wrap.classList.toggle('selected-src', selectedSourceId === s.id && !live.active && !appState.layoutLocked && !previewFailover && !s.locked);
       const zoom = Math.max(0.25, Math.min(3, (Number(p.zoom) || 100) / 100));
       wrap.style.left = `${(s.x / BASE_W) * 100}%`;
