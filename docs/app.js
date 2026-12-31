@@ -1208,14 +1208,24 @@ function renderThemesAndPresets() {
     lg.appendChild(card);
   });
 
-  // Studio Intro & Scene Templates category
+  // Studio Intro & Scene Templates category (explicit Add button — never auto-adds on card click!)
   const ig = $('introPresetsGrid');
   ig.innerHTML = '';
   INTRO_TEMPLATES.forEach((tpl) => {
-    const card = document.createElement('button');
+    const card = document.createElement('div');
     card.className = 'preset-card';
-    card.innerHTML = `<strong>${escapeHtml(tpl.name)}</strong><span class="muted tiny">${escapeHtml(tpl.subtitle)}</span>`;
-    card.addEventListener('click', () => {
+    card.style.cursor = 'default';
+    card.innerHTML = `
+      <div class="row-gap space-between">
+        <div>
+          <strong style="display:block;font-size:0.8rem;">${escapeHtml(tpl.name)}</strong>
+          <span class="muted tiny">${escapeHtml(tpl.subtitle)}</span>
+        </div>
+        <button class="btn btn-xs btn-primary" data-add-tpl="${tpl.id}">Add</button>
+      </div>
+    `;
+    card.querySelector('[data-add-tpl]').addEventListener('click', (e) => {
+      e.stopPropagation();
       const t = COLOR_THEMES.find((x) => x.id === appState.themeId) || COLOR_THEMES[0];
       const sc = createSceneFromTemplate(tpl, t);
       appState.scenes.push(sc);
@@ -1223,12 +1233,23 @@ function renderThemesAndPresets() {
       selectedSourceId = null;
       saveState();
       renderScenes();
-  updateLiveHud();
+      updateLiveHud();
       renderSources();
       renderInspector();
       showToast(`Added "${sc.name}" scene`, 'ok');
     });
     ig.appendChild(card);
+  });
+
+  // Sub-tabs inside Intro & Media (Media | Slots | Templates)
+  document.querySelectorAll('.sub-tab[data-intro-tab]').forEach((btn) => {
+    if (btn.dataset.wired) return;
+    btn.dataset.wired = '1';
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.introTab;
+      document.querySelectorAll('.sub-tab[data-intro-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('#cat-intro .sub-pane').forEach((p) => p.classList.toggle('active', p.id === `intro-sub-${target}`));
+    });
   });
 }
 
