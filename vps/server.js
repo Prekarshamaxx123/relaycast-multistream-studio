@@ -144,14 +144,32 @@ const state = {
   mode: null, // 'browser' | 'obs' | null
   active: false,
   streamStartedAt: null,
+  lastDataAt: 0,
   bytesIn: 0,
   bitrateKbpsIn: 0,
   lastByteSample: { time: Date.now(), bytes: 0 },
   videoCodecHint: 'h264',
-  ingestFfmpeg: null,
+  failover: {
+    mode: 'animated', // 'animated' | 'black' | 'bars' | 'slate'
+    text: 'Reconnecting... Please wait',
+    timeoutSec: 6,
+    active: false,
+    count: 0,
+  },
+  relayFfmpeg: null,   // Long-lived output process reading MPEG-TS on stdin -> RTMP targets
+  ingestFfmpeg: null,  // Browser WebM -> MPEG-TS feeder
+  failoverFfmpeg: null,// Failover lavfi -> MPEG-TS feeder
+  monitorTimer: null,
   targets: new Map(),
-  activeWs: null, // Allow only 1 active browser publisher socket
+  activeWs: null,
 };
+
+function sanitizeFailoverText(raw) {
+  return String(raw || 'Reconnecting... Please wait')
+    .replace(/[^a-zA-Z0-9 .,!?-]/g, '')
+    .trim()
+    .slice(0, 48) || 'Reconnecting';
+}
 
 // SSRF & FFmpeg tee-injection protection
 function isPrivateOrReservedIp(ip) {
@@ -275,9 +293,17 @@ function getPublicStatus() {
     active: state.active,
     mode: state.mode,
     streamStartedAt: state.streamStartedAt,
+    durationSec: state.active && state.streamStartedAt ? Math.round((Date.now() - state.streamStartedAt) / 1000) : 0,
     bytesIn: state.bytesIn,
     bitrateKbpsIn: state.bitrateKbpsIn,
     videoCodecHint: state.videoCodecHint,
+    failover: {
+      mode: state.failover.mode,
+      text: state.failover.text,
+      timeoutSec: state.failover.timeoutSec,
+      active: state.failover.active,
+      count: state.failover.count,
+    },
     targets,
     system: getSystemInfo(),
   };
@@ -461,20 +487,50 @@ function startTargetRelay(t, sourceUrl) {
   });
 }
 
+function killProc(proc) {
+  if (!proc) return;
+  try { proc.stdin?.end(); } catch (_) {}
+  try { proc.kill('SIGTERM'); } catch (_) {}
+  setTimeout(() => {
+    try { proc.kill('SIGKILL'); } catch (_) {}
+  }, 1500).unref();
+}
+
+function stopFailoverFeeder() {
+  if (state.failoverFfmpeg) {
+    const p = state.failoverFfmpeg;
+    state.failoverFfmpeg = null;
+    killProc(p);
+  }
+  state.failover.active = false;
+}
+
+function stopBrowserFeeder() {
+  if (state.ingestFfmpeg) {
+    const p = state.ingestFfmpeg;
+    state.ingestFfmpeg = null;
+    killProc(p);
+  }
+}
+
 function stopAllStreams() {
   state.active = false;
   state.mode = null;
   state.streamStartedAt = null;
   state.bitrateKbpsIn = 0;
+  state.failover.active = false;
 
-  if (state.ingestFfmpeg) {
-    try { state.ingestFfmpeg.stdin.end(); } catch (_) {}
-    try { state.ingestFfmpeg.kill('SIGTERM'); } catch (_) {}
-    const proc = state.ingestFfmpeg;
-    setTimeout(() => {
-      try { proc.kill('SIGKILL'); } catch (_) {}
-    }, 2000).unref();
-    state.ingestFfmpeg = null;
+  if (state.monitorTimer) {
+    clearInterval(state.monitorTimer);
+    state.monitorTimer = null;
+  }
+
+  stopBrowserFeeder();
+  stopFailoverFeeder();
+  if (state.relayFfmpeg) {
+    const p = state.relayFfmpeg;
+    state.relayFfmpeg = null;
+    killProc(p);
   }
 
   for (const t of state.targets.values()) {
@@ -483,105 +539,163 @@ function stopAllStreams() {
   state.targets.clear();
 }
 
-function startBrowserIngestFfmpeg(targets, codecHint) {
-  const isH264 = codecHint === 'h264';
-  if (targets.length === 1) {
-    const t = targets[0];
-    const proc = spawn('ffmpeg', buildRtmpArgs(t.url, isH264), { stdio: ['pipe', 'ignore', 'pipe'] });
-    t.proc = proc;
-    t.status = 'connecting';
-    t.startedAt = Date.now();
-    state.ingestFfmpeg = proc;
-
-    proc.stderr.on('data', (buf) => {
-      const line = buf.toString().trim().split('\n').pop();
-      if (line) t.lastError = redactError(line);
-    });
-    const liveTimer = setTimeout(() => {
-      if (t.proc === proc && state.active) t.status = 'live';
-    }, 2500);
-    liveTimer.unref();
-    proc.on('exit', (code) => {
-      clearTimeout(liveTimer);
-      if (state.ingestFfmpeg === proc) state.ingestFfmpeg = null;
-      t.proc = null;
-      if (state.active) {
-        t.status = 'error';
-        t.lastError = t.lastError || `FFmpeg exited (${code})`;
-      } else {
-        t.status = 'stopped';
-      }
-    });
-    return;
-  }
-
-  const teeList = targets
-    .map((t) => `[f=flv:onfail=ignore]${t.url}`)
-    .join('|');
-
+function startRelayOutput(targets) {
   const args = [
     '-loglevel', 'warning',
-    '-fflags', '+genpts+nobuffer',
+    '-fflags', '+genpts+discardcorrupt',
+    '-f', 'mpegts',
     '-i', 'pipe:0',
+    '-c:v', 'copy',
+    '-c:a', 'copy',
   ];
 
-  if (isH264) {
-    args.push('-c:v', 'copy');
+  if (targets.length === 1) {
+    args.push('-f', 'flv', '-flvflags', 'no_duration_filesize', '--', targets[0].url);
   } else {
-    args.push(
-      '-c:v', 'libx264',
-      '-preset', 'veryfast',
-      '-tune', 'zerolatency',
-      '-pix_fmt', 'yuv420p',
-      '-g', '60',
-      '-keyint_min', '60'
-    );
+    const teeList = targets.map((t) => `[f=flv:onfail=ignore]${t.url}`).join('|');
+    args.push('-f', 'tee', '-map', '0:v?', '-map', '0:a?', '--', teeList);
   }
 
-  args.push(
-    '-c:a', 'aac',
-    '-ar', '44100',
-    '-b:a', '128k',
-    '-f', 'tee',
-    '-map', '0:v?',
-    '-map', '0:a?',
-    '--',
-    teeList
-  );
-
   const proc = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'pipe'] });
-  state.ingestFfmpeg = proc;
+  state.relayFfmpeg = proc;
   for (const t of targets) {
     t.status = 'connecting';
     t.startedAt = Date.now();
   }
-
   proc.stderr.on('data', (buf) => {
     const line = buf.toString().trim().split('\n').pop();
     if (!line) return;
     const safe = redactError(line);
     for (const t of targets) t.lastError = safe;
   });
-
   const liveTimer = setTimeout(() => {
-    if (state.ingestFfmpeg === proc && state.active) {
+    if (state.relayFfmpeg === proc && state.active) {
       for (const t of targets) t.status = 'live';
     }
   }, 2500);
   liveTimer.unref();
-
   proc.on('exit', (code) => {
     clearTimeout(liveTimer);
-    if (state.ingestFfmpeg === proc) state.ingestFfmpeg = null;
+    if (state.relayFfmpeg === proc) state.relayFfmpeg = null;
     for (const t of targets) {
       if (state.active) {
         t.status = 'error';
-        t.lastError = t.lastError || `FFmpeg tee exited (${code})`;
+        t.lastError = t.lastError || `Relay exited (${code})`;
       } else {
         t.status = 'stopped';
       }
     }
   });
+}
+
+function spawnBrowserFeeder() {
+  stopFailoverFeeder();
+  stopBrowserFeeder();
+  if (!state.active || !state.relayFfmpeg) return;
+
+  const args = [
+    '-loglevel', 'warning',
+    '-fflags', '+genpts+nobuffer',
+    '-i', 'pipe:0',
+    '-c:v', 'libx264',
+    '-preset', 'ultrafast',
+    '-tune', 'zerolatency',
+    '-pix_fmt', 'yuv420p',
+    '-s', '1280x720',
+    '-r', '30',
+    '-g', '60',
+    '-keyint_min', '60',
+    '-c:a', 'aac',
+    '-ar', '44100',
+    '-ac', '2',
+    '-b:a', '128k',
+    '-f', 'mpegts',
+    'pipe:1',
+  ];
+  const proc = spawn('ffmpeg', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  state.ingestFfmpeg = proc;
+  proc.stdout.on('data', (chunk) => {
+    if (state.ingestFfmpeg === proc && state.relayFfmpeg?.stdin?.writable) {
+      state.relayFfmpeg.stdin.write(chunk);
+    }
+  });
+  proc.on('exit', () => {
+    if (state.ingestFfmpeg === proc) state.ingestFfmpeg = null;
+  });
+}
+
+function spawnFailoverFeeder() {
+  if (!state.active || !state.relayFfmpeg || state.failoverFfmpeg) return;
+  stopBrowserFeeder();
+  state.failover.active = true;
+  state.failover.count += 1;
+
+  const safeText = sanitizeFailoverText(state.failover.text);
+  let videoFilterInput;
+  if (state.failover.mode === 'black') {
+    videoFilterInput = 'color=c=black:s=1280x720:r=30';
+  } else if (state.failover.mode === 'bars') {
+    videoFilterInput = 'smptebars=s=1280x720:r=30';
+  } else if (state.failover.mode === 'slate') {
+    videoFilterInput = `color=c=0x0f172a:s=1280x720:r=30,drawtext=text='${safeText}':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=(h-text_h)/2`;
+  } else {
+    // 'animated' — subtle pulsing gradient + animated text (zero asset files needed)
+    videoFilterInput = `color=c=0x0b1020:s=1280x720:r=30,drawbox=x=0:y=h-12:w='mod(t*420,w)':h=12:color=0x6366f1@0.9:t=fill,drawtext=text='${safeText}':fontcolor=white:fontsize=46:x=(w-text_w)/2:y=(h-text_h)/2`;
+  }
+
+  const args = [
+    '-loglevel', 'warning',
+    '-re',
+    '-f', 'lavfi', '-i', videoFilterInput,
+    '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
+    '-c:v', 'libx264',
+    '-preset', 'ultrafast',
+    '-tune', 'zerolatency',
+    '-pix_fmt', 'yuv420p',
+    '-r', '30',
+    '-g', '60',
+    '-c:a', 'aac',
+    '-ar', '44100',
+    '-ac', '2',
+    '-b:a', '128k',
+    '-f', 'mpegts',
+    'pipe:1',
+  ];
+
+  const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  state.failoverFfmpeg = proc;
+  proc.stdout.on('data', (chunk) => {
+    if (state.failoverFfmpeg === proc && state.relayFfmpeg?.stdin?.writable) {
+      state.relayFfmpeg.stdin.write(chunk);
+    }
+  });
+  proc.stderr.on('data', (buf) => {
+    const line = buf.toString().trim().split('\n').pop();
+    // If drawtext font isn't installed on minimal VPS, fall back cleanly to black/bar keep-alive
+    if (line && /drawtext|fontconfig/i.test(line) && state.failover.mode !== 'black') {
+      state.failover.mode = 'black';
+    }
+  });
+  proc.on('exit', () => {
+    if (state.failoverFfmpeg === proc) state.failoverFfmpeg = null;
+  });
+}
+
+function startBrowserIngestFfmpeg(targets, codecHint) {
+  void codecHint;
+  startRelayOutput(targets);
+  state.lastDataAt = Date.now();
+  spawnBrowserFeeder();
+
+  if (state.monitorTimer) clearInterval(state.monitorTimer);
+  state.monitorTimer = setInterval(() => {
+    if (!state.active || state.mode !== 'browser') return;
+    const silentMs = Date.now() - state.lastDataAt;
+    if (silentMs > state.failover.timeoutSec * 1000 && !state.failover.active) {
+      spawnFailoverFeeder();
+    }
+  }, 1500);
+  state.monitorTimer.unref();
 }
 
 // HTTP Server
@@ -735,6 +849,14 @@ const server = http.createServer(async (req, res) => {
       state.streamStartedAt = Date.now();
       state.bytesIn = 0;
       state.lastByteSample = { time: Date.now(), bytes: 0 };
+      const fo = body.failover || {};
+      state.failover = {
+        mode: ['animated', 'black', 'bars', 'slate'].includes(fo.mode) ? fo.mode : 'animated',
+        text: sanitizeFailoverText(fo.text),
+        timeoutSec: Math.max(3, Math.min(30, parseInt(fo.timeoutSec, 10) || 6)),
+        active: false,
+        count: 0,
+      };
 
       for (const t of validTargets) state.targets.set(t.id, t);
 
@@ -889,6 +1011,10 @@ server.on('upgrade', (req, socket) => {
         sendWsFrame(socket, 0x0a, payload);
       } else if (opcode === 0x02 && state.active && state.mode === 'browser' && state.activeWs === socket) {
         state.bytesIn += payload.length;
+        state.lastDataAt = Date.now();
+        if (state.failover.active || !state.ingestFfmpeg) {
+          spawnBrowserFeeder();
+        }
         if (state.ingestFfmpeg && state.ingestFfmpeg.stdin && state.ingestFfmpeg.stdin.writable) {
           state.ingestFfmpeg.stdin.write(payload);
         }
