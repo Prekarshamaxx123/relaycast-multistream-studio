@@ -237,10 +237,10 @@ function applyShapeClip(c, x, y, w, h, shape = 'rect') {
     c.closePath();
     c.clip();
   } else if (shape === 'rounded') {
-    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.12);
+    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.14);
     c.clip();
   } else if (shape === 'pill') {
-    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.28);
+    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.42);
     c.clip();
   }
 }
@@ -252,10 +252,10 @@ function strokeShapeOutline(c, x, y, w, h, shape = 'rect') {
     c.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
     c.stroke();
   } else if (shape === 'rounded') {
-    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.12);
+    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.14);
     c.stroke();
   } else if (shape === 'pill') {
-    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.28);
+    drawRoundedRectPath(c, x, y, w, h, Math.min(w, h) * 0.42);
     c.stroke();
   } else {
     c.strokeRect(x, y, w, h);
@@ -295,16 +295,17 @@ function parseHexRgb(hex) {
   const n = parseInt(full, 16);
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
-function getChromaKeyedCanvas(video, keyHex = '#00ff00', similarity = 85, smoothness = 24) {
-  const vw = video.videoWidth || 640;
-  const vh = video.videoHeight || 360;
+function getChromaKeyedCanvas(mediaEl, keyHex = '#00ff00', similarity = 85, smoothness = 24) {
+  const vw = mediaEl.videoWidth || mediaEl.naturalWidth || 640;
+  const vh = mediaEl.videoHeight || mediaEl.naturalHeight || 360;
   const scale = Math.min(1, 640 / vw);
   const tw = Math.max(16, Math.round(vw * scale));
   const th = Math.max(16, Math.round(vh * scale));
   if (chromaCanvas.width !== tw || chromaCanvas.height !== th) {
     chromaCanvas.width = tw; chromaCanvas.height = th;
   }
-  chromaCtx.drawImage(video, 0, 0, tw, th);
+  chromaCtx.clearRect(0, 0, tw, th);
+  chromaCtx.drawImage(mediaEl, 0, 0, tw, th);
   const img = chromaCtx.getImageData(0, 0, tw, th);
   const d = img.data;
   const key = parseHexRgb(keyHex);
@@ -366,11 +367,16 @@ function drawAvatarFallback(s, p, level) {
   const shape = p.shape || 'rounded';
   const radius = Math.max(24, Math.min(s.w, s.h) * 0.29);
 
-  // Clean dark card clipped to selected shape
+  // Clean dark card clipped to selected shape + crisp visible outer border matching the shape
   ctx.save();
   applyShapeClip(ctx, s.x, s.y, s.w, s.h, shape);
   ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
   ctx.fillRect(s.x, s.y, s.w, s.h);
+  ctx.restore();
+  ctx.save();
+  ctx.strokeStyle = isSpeaking ? accent : 'rgba(148, 163, 184, 0.45)';
+  ctx.lineWidth = Math.max(2, Number(p.borderWidth) || 2);
+  strokeShapeOutline(ctx, s.x, s.y, s.w, s.h, shape);
   ctx.restore();
 
   // Voice wave rings ONLY while actively speaking
@@ -1275,6 +1281,8 @@ function renderSource(s, isExportFrame) {
   } else if (s.type === 'video') {
     const v = getVideoPlayer(s);
     if (v && v.readyState >= 2 && v.videoWidth > 0) {
+      ctx.save();
+      applyShapeClip(ctx, s.x, s.y, s.w, s.h, p.shape || 'rect');
       if (p.chromaEnabled) {
         const keyed = getChromaKeyedCanvas(v, p.chromaColor || '#00ff00', p.chromaSimilarity ?? 85, p.chromaSmoothness ?? 24);
         ctx.drawImage(keyed, s.x, s.y, s.w, s.h);
@@ -1287,6 +1295,7 @@ function renderSource(s, isExportFrame) {
       } else {
         drawCover(v, s.x, s.y, s.w, s.h);
       }
+      ctx.restore();
     } else if (!isExportFrame) {
       ctx.fillStyle = 'rgba(30,41,59,0.65)';
       ctx.fillRect(s.x, s.y, s.w, s.h);
@@ -2294,6 +2303,16 @@ function renderInspector() {
     fitWrap.innerHTML = `<span>Scale Mode</span><select><option value="cover" ${p.fit !== 'contain' ? 'selected' : ''}>Cover (Fill)</option><option value="contain" ${p.fit === 'contain' ? 'selected' : ''}>Contain (Fit)</option></select>`;
     fitWrap.querySelector('select').addEventListener('change', (e) => { p.fit = e.target.value; saveState(); });
     dyn.appendChild(fitWrap);
+    const vShWrap = document.createElement('label');
+    vShWrap.className = 'field';
+    vShWrap.innerHTML = `<span>Frame Shape</span><select>
+      <option value="rect" ${(p.shape || 'rect') === 'rect' ? 'selected' : ''}>Rectangle</option>
+      <option value="rounded" ${p.shape === 'rounded' ? 'selected' : ''}>Rounded</option>
+      <option value="circle" ${p.shape === 'circle' ? 'selected' : ''}>Circle</option>
+      <option value="pill" ${p.shape === 'pill' ? 'selected' : ''}>Soft Pill</option>
+    </select>`;
+    vShWrap.querySelector('select').addEventListener('change', (e) => { p.shape = e.target.value; saveState(); });
+    dyn.appendChild(vShWrap);
   } else if (s.type === 'title') {
     addField('Title Text', `<input type="text" value="${escapeHtml(p.title || '')}" />`).addEventListener('input', (e) => { p.title = e.target.value; saveState(); });
     addField('Subtitle Text', `<input type="text" value="${escapeHtml(p.subtitle || '')}" />`).addEventListener('input', (e) => { p.subtitle = e.target.value; saveState(); });
@@ -2439,6 +2458,16 @@ function renderInspector() {
     fitWrap.innerHTML = `<span>Scale Mode</span><select><option value="cover" ${p.fit !== 'contain' ? 'selected' : ''}>Cover (Fill)</option><option value="contain" ${p.fit === 'contain' ? 'selected' : ''}>Contain (Fit)</option></select>`;
     fitWrap.querySelector('select').addEventListener('change', (e) => { p.fit = e.target.value; saveState(); });
     dyn.appendChild(fitWrap);
+    const vShWrap = document.createElement('label');
+    vShWrap.className = 'field';
+    vShWrap.innerHTML = `<span>Frame Shape</span><select>
+      <option value="rect" ${(p.shape || 'rect') === 'rect' ? 'selected' : ''}>Rectangle</option>
+      <option value="rounded" ${p.shape === 'rounded' ? 'selected' : ''}>Rounded</option>
+      <option value="circle" ${p.shape === 'circle' ? 'selected' : ''}>Circle</option>
+      <option value="pill" ${p.shape === 'pill' ? 'selected' : ''}>Soft Pill</option>
+    </select>`;
+    vShWrap.querySelector('select').addEventListener('change', (e) => { p.shape = e.target.value; saveState(); });
+    dyn.appendChild(vShWrap);
     const ck = document.createElement('label');
     ck.className = 'checkbox-row mt-sm';
     ck.innerHTML = `<input type="checkbox" ${p.chromaEnabled ? 'checked' : ''} /><span>Green Screen (Remove BG)</span>`;
