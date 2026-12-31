@@ -164,6 +164,7 @@ function createDefaultState() {
     programSceneId: 'scene_main',
     chatUrl: '',
     failover: { mode: 'animated', text: 'Reconnecting... Please wait', timeoutSec: 6 },
+    slotMedia: { intro: '', break: '', ending: '', failover: '' }, // IndexedDB media IDs per slot
     stats: { totalLiveSec: 0, lastSessionSec: 0, history: [] },
     logs: [],
   };
@@ -181,6 +182,7 @@ function loadState() {
       vps: { ...def.vps, ...(parsed.vps || {}) },
       audio: { ...def.audio, ...(parsed.audio || {}) },
       failover: { ...def.failover, ...(parsed.failover || {}) },
+      slotMedia: { ...def.slotMedia, ...(parsed.slotMedia || {}) },
       stats: { ...def.stats, ...(parsed.stats || {}) },
     };
     if (!Array.isArray(merged.scenes) || !merged.scenes.length) merged.scenes = createDefaultScenes();
@@ -632,9 +634,102 @@ async function renderVideoLibrary() {
       renderVideoLibrary();
       showToast('Local media deleted.', 'info');
     }));
+    renderMediaSlots(items);
   } catch (err) {
     box.innerHTML = `<div class="muted tiny">Storage error: ${escapeHtml(err.message)}</div>`;
   }
+}
+
+const SLOT_DEFS = [
+  { key: 'intro', label: 'Intro / Starting Soon', sceneName: 'Intro Slot' },
+  { key: 'break', label: 'Break / BRB', sceneName: 'Break Slot' },
+  { key: 'ending', label: 'Stream Ending', sceneName: 'Ending Slot' },
+  { key: 'failover', label: 'Signal-Loss Failover', sceneName: null },
+];
+
+const slotImageCache = new Map();
+function renderMediaSlots(items = []) {
+  const box = $('mediaSlotsBox');
+  if (!box) return;
+  box.innerHTML = '';
+  const slotMap = appState.slotMedia || {};
+
+  for (const def of SLOT_DEFS) {
+    const selectedId = slotMap[def.key] || '';
+    const row = document.createElement('div');
+    row.className = 'preset-card';
+    const opts = ['<option value="">Default (built-in)</option>']
+      .concat(items.map((it) => {
+        const k = (it.kind || 'video').toUpperCase();
+        return `<option value="${escapeHtml(it.id)}" ${it.id === selectedId ? 'selected' : ''}>[${k}] ${escapeHtml(it.name)}</option>`;
+      }))
+      .join('');
+    row.innerHTML = `
+      <div class="row-gap space-between">
+        <strong style="font-size:0.78rem;">${escapeHtml(def.label)}</strong>
+        <button class="btn btn-xs btn-ghost" data-run-slot="${def.key}">${def.key === 'failover' ? 'Preview' : 'Use'}</button>
+      </div>
+      <select class="select-xs" style="width:100% !important;" data-slot-select="${def.key}">${opts}</select>
+    `;
+    box.appendChild(row);
+  }
+
+  box.querySelectorAll('[data-slot-select]').forEach((sel) => {
+    sel.addEventListener('change', async (e) => {
+      const key = e.target.dataset.slotSelect;
+      appState.slotMedia = { ...(appState.slotMedia || {}), [key]: e.target.value };
+      saveState();
+      if (e.target.value) {
+        const blob = await getVideoBlob(e.target.value);
+        if (blob && (blob.type || '').startsWith('image/')) {
+          const img = new Image();
+          img.src = URL.createObjectURL(blob);
+          slotImageCache.set(e.target.value, img);
+        }
+      }
+      showToast(`Updated ${key} media slot.`, 'ok');
+    });
+  });
+
+  box.querySelectorAll('[data-run-slot]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const key = btn.dataset.runSlot;
+      const mediaId = (appState.slotMedia || {})[key] || '';
+      if (key === 'failover') {
+        previewFailover = true;
+        $('previewFailoverBtn').textContent = 'Exit Failover Preview';
+        showToast('Previewing Signal-Loss Failover screen.', 'info');
+        return;
+      }
+      if (!mediaId) return showToast('Select a video or photo from the dropdown first.', 'warn');
+      const item = items.find((x) => x.id === mediaId);
+      if (!item) return showToast('Selected media not found.', 'err');
+      const def = SLOT_DEFS.find((d) => d.key === key);
+      let sc = appState.scenes.find((s) => s.name === def.sceneName);
+      if (!sc) {
+        sc = { id: uid('scene'), name: def.sceneName, sources: [] };
+        appState.scenes.push(sc);
+      }
+      const isVideo = (item.kind || '') === 'video' || (item.type || '').startsWith('video/');
+      if (isVideo) {
+        sc.sources = [
+          createSourceByType('color', { name: 'Backdrop', props: { color: '#000000' } }),
+          createSourceByType('video', { name: item.name, x: 0, y: 0, w: BASE_W, h: BASE_H, props: { videoId: item.id, loop: true, muted: false, fit: 'cover' } }),
+        ];
+      } else {
+        const blob = await getVideoBlob(item.id);
+        const url = blob ? URL.createObjectURL(blob) : '';
+        sc.sources = [
+          createSourceByType('color', { name: 'Backdrop', props: { color: '#000000' } }),
+          createSourceByType('image', { name: item.name, x: 0, y: 0, w: BASE_W, h: BASE_H, props: { src: url, mediaId: item.id } }),
+        ];
+      }
+      appState.activeSceneId = sc.id;
+      selectedSourceId = null;
+      saveState(); renderScenes(); renderSources(); renderInspector();
+      showToast(`Switched to ${def.label}!`, 'ok');
+    });
+  });
 }
 
 async function handleVideoUpload(file, customName = '') {
@@ -1424,6 +1519,23 @@ function renderSceneInto(targetCtx, targetCanvas, scene, isExport) {
 }
 
 function renderFailoverPreview() {
+  const customId = (appState.slotMedia || {}).failover || '';
+  if (customId) {
+    const cachedVid = videoPlayerCache.get(customId);
+    const cachedImg = slotImageCache.get(customId);
+    if (cachedVid && cachedVid.readyState >= 2 && cachedVid.videoWidth > 0) {
+      drawCover(cachedVid, 0, 0, BASE_W, BASE_H);
+      return;
+    }
+    if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+      ctx.drawImage(cachedImg, 0, 0, BASE_W, BASE_H);
+      return;
+    }
+    // Kick off lazy load if not cached yet
+    if (!videoLoadingSet.has(customId)) {
+      getVideoPlayer({ props: { videoId: customId, loop: true, muted: true } });
+    }
+  }
   const mode = appState.failover.mode || 'animated';
   const text = appState.failover.text || 'Reconnecting... Please wait';
   if (mode === 'black') {
