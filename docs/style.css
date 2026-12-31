@@ -558,25 +558,39 @@ code, pre {
 
 .transport-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 14px;
+  padding: 9px 12px;
   background: var(--surface);
   border-top: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.transport-bar::-webkit-scrollbar { display: none; }
+
+.control-group { display: flex; align-items: center; gap: 6px; }
+.control-group.nowrap { flex-wrap: nowrap; flex-shrink: 0; }
+
+.quick-tool-row {
+  display: flex;
+  gap: 6px;
 }
 
-.control-group { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.canvas-wrap.layout-locked {
+  border-color: rgba(245, 158, 11, 0.7);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.3), 0 20px 60px rgba(0, 0, 0, 0.55);
+}
 
 .mini-stat {
-  font-size: 0.74rem;
+  font-size: 0.71rem;
   color: var(--muted);
-  padding: 4px 8px;
+  padding: 3px 7px;
   border-radius: 6px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* RIGHT RAIL */
