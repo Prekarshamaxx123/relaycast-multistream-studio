@@ -6,8 +6,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; img-src 'self' data: blob: https:; media-src 'self' blob:; frame-src https: http:; base-uri 'self'; form-action 'self';" />
   <meta name="referrer" content="no-referrer" />
   <title>RelayCast — Free Self-Hosted Multistream Studio &amp; RTMP VPS Relay</title>
-  <meta name="description" content="Stream once from low-upload home internet to your Oracle Free VPS and multistream to YouTube, Facebook, Twitch &amp; custom RTMP/RTMPS platforms. Local-only keys, adaptive quality, OBS-style scene editor &amp; plugin import/export." />
-  <meta name="keywords" content="multistream, rtmp relay, self-hosted restream, streamyard alternative, oracle free vps livestream, obs multistream, obs scene editor, adaptive bitrate, youtube facebook multistream" />
+  <meta name="description" content="Stream once from your internet connection to your own VPS and multistream to YouTube, Facebook, Twitch &amp; custom RTMP/RTMPS platforms. Local-only keys, auto-adjusting quality, scene editor &amp; backup/restore." />
+  <meta name="keywords" content="multistream, rtmp relay, self-hosted restream, streamyard alternative, vps livestream, obs multistream, scene editor, adaptive bitrate, youtube facebook multistream" />
   <meta property="og:title" content="RelayCast — Self-Hosted Multistream Studio &amp; VPS Relay" />
   <meta property="og:description" content="1× upload from home to your VPS → multistream to multiple platforms simultaneously with OBS-style scene editing, plugin import/export, and auto-adjusting quality." />
   <meta property="og:type" content="website" />
@@ -375,8 +375,8 @@
     <section class="panel" id="tab-vps">
       <div class="two-col">
         <div class="card">
-          <h2>Connect Your Oracle Free VPS</h2>
-          <p class="muted">Run the installer on your VPS (works on both ARM Ampere &amp; AMD x86). Paste the generated HTTPS URL and Pairing Code below.</p>
+          <h2>Connect Your VPS</h2>
+          <p class="muted">Run the setup command on any Linux VPS (ARM or x86), then paste the HTTPS URL and Pairing Code shown in your terminal.</p>
 
           <form id="pairForm" class="stack">
             <label class="field">
@@ -400,7 +400,7 @@
 
         <div class="card">
           <h2>One-Command VPS Setup</h2>
-          <p class="muted">SSH into your Oracle Free VPS and run:</p>
+          <p class="muted">SSH into your VPS and run:</p>
           <pre class="code-box" id="vpsInstallCmd">git clone https://github.com/Prekarshamaxx123/relaycast-multistream-studio.git relaycast
 cd relaycast/vps
 ALLOWED_ORIGINS=https://prekarshamaxx123.github.io bash install.sh</pre>
