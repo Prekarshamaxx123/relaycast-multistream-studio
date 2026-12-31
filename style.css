@@ -431,7 +431,7 @@ code, pre {
 
 .dock-item:hover { border-color: #354463; }
 .dock-item.active { background: var(--accent-soft); border-color: var(--accent); }
-.dock-item[draggable="true"] { cursor: grab; }
+.dock-item[data-src-id] { cursor: grab; user-select: none; touch-action: none; }
 .dock-item.dragging-layer { opacity: 0.45; cursor: grabbing; }
 .dock-item.drop-above { box-shadow: inset 0 2px 0 #38bdf8; }
 .dock-item.drop-below { box-shadow: inset 0 -2px 0 #38bdf8; }
